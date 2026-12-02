@@ -713,6 +713,26 @@ export function StudioView(props: Props) {
                   </div>
                   <p>{prompts[prompt]}</p>
                 </div>
+                <details className="hint">
+                  <summary>System design follow-up</summary>
+                  <p>
+                    Suppose sensors send noise readings to a service. Use the
+                    transcript below to explain how you would handle these
+                    cases.
+                  </p>
+                  <dl>
+                    <dt>API contract</dt>
+                    <dd>
+                      What fields should a reading include? What would the API
+                      return if a reading has a negative value?
+                    </dd>
+                    <dt>Retries and idempotency</dt>
+                    <dd>
+                      A sensor times out and sends the same reading again. What
+                      identifier would let the service count it only once?
+                    </dd>
+                  </dl>
+                </details>
                 <label className="transcript-label" htmlFor="transcript">
                   Editable transcript
                   <span>

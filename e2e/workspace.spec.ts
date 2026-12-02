@@ -10,6 +10,23 @@ async function signIn(page: Page, email = "alex@example.test") {
   await expect(page.getByLabel("Python code")).toBeVisible();
 }
 
+test("system design prompts guide a saved explanation", async ({ page }) => {
+  await signIn(page);
+  await page.getByText("System design follow-up", { exact: true }).click();
+  await expect(page.getByText("API contract", { exact: true })).toBeVisible();
+  await expect(page.getByText("Retries and idempotency")).toBeVisible();
+  await page
+    .getByLabel("Editable transcript")
+    .fill("Use a per-sensor event ID.");
+  await expect(
+    page.getByText("All changes saved", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Editable transcript")).toHaveValue(
+    "Use a per-sensor event ID.",
+  );
+});
+
 test("draft survives refresh, sample fixture is revision-bound, denied mic permits typing", async ({
   page,
 }) => {
