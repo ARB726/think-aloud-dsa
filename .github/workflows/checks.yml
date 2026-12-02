@@ -40,3 +40,20 @@ jobs:
       - run: docker build -t think-aloud-runner:1 runner
       - run: uv run pytest -m docker -q
         env: { RUN_DOCKER_TESTS: '1' }
+  browser:
+    name: Browser and production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22', cache: npm }
+      - uses: astral-sh/setup-uv@v6
+        with: { version: '0.13.8', python-version: '3.12' }
+      - run: uv sync --locked
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check && npm run typecheck && npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: mkdir -p .local && npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: workspace-browser-evidence, path: 'test-results/' }
