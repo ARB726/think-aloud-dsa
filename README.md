@@ -29,7 +29,7 @@ Without Docker, the editor, drafts, recording, and typed explanations work; **Ru
 7. At 390px width, switch between Problem, Python editor, and Explanation. Tab exits the code editor; Alt+Tab inserts indentation where the OS permits it.
 8. Open the same attempt in two tabs. Save in one, then edit the other. A conflict preserves the second tab's text and offers a download instead of overwriting the first.
 
-Cloudflare hosting and AWS deployment configuration follow in the next PR. No cloud resources are provisioned here.
+A reference solution for the demo is in [docs/pr1-review.md](docs/pr1-review.md). Cloudflare hosting and the AWS host configuration are described in [docs/deployment.md](docs/deployment.md). Deployment remains pending account configuration.
 
 ## Checks
 
@@ -39,13 +39,16 @@ uv run ruff format --check server tests runner
 uv run pytest -q
 npm run format:check
 npm run typecheck
+npm run test:cloud
 npm run build
+npm run cloud:check
 npx playwright install chromium
 npm run test:e2e
+uv run cfn-lint infra/aws.yaml
 git diff --check
 ```
 
-Set `RUN_DOCKER_TESTS=1` to execute the real Docker suite after building the image. Set `TEST_DATABASE_URL` to a **disposable** Postgres database to run ownership/RLS tests; these bootstrap test roles and schema. CI runs both suites, the production build, browser tests. Screenshots and failure traces are uploaded as `workspace-browser-evidence`. Local browser screenshots are in `test-results/`.
+Set `RUN_DOCKER_TESTS=1` to execute the real Docker suite after building the image. Set `TEST_DATABASE_URL` to a **disposable** Postgres database to run ownership/RLS tests; these bootstrap test roles and schema. CI runs both suites, the production build, worker proxy tests, and browser tests. Screenshots and failure traces are uploaded as `workspace-browser-evidence`. Local browser screenshots are in `test-results/`.
 
 If Windows denies access to pytest's shared temporary directory, use a new workspace-local directory: `uv run pytest -q -p no:cacheprovider --basetemp=.local/pytest-your-run`. Use a fresh path for each verification run; pytest owns and clears that directory.
 
@@ -54,9 +57,3 @@ If Windows denies access to pytest's shared temporary directory, use a new works
 The [architecture](docs/architecture.md) and [inception brief](docs/ai-dlc/inception.md) govern the implementation. Attempts already carry immutable IDs, owners, problem/rubric versions, topic snapshots, status, and compare-and-swap revisions. Draft saves and sample runs append immutable evidence envelopes transactionally; run events retain the exact executed code and revision.
 
 PR 1 stores evidence envelopes in a private relational table. PR 2 will introduce the DynamoDB adapter, stable retry IDs, transcript segments/corrections, Gemini checkpoints, and cited replay. No Gemini grading, submission pipeline, or progress scores are simulated here. The AWS deployment hosts the API and Docker runner; Supabase remains the identity and relational system of record.
-
-Desktop and mobile screenshots use deterministic browser fixtures.
-
-![Desktop workspace](docs/media/workspace-desktop.png)
-
-![Mobile workspace](docs/media/workspace-mobile.png)

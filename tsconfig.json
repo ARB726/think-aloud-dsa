@@ -10,5 +10,11 @@
     "skipLibCheck": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["web", "vite.config.ts", "playwright.config.ts", "e2e"]
+  "include": [
+    "web",
+    "cloud/worker.ts",
+    "vite.config.ts",
+    "playwright.config.ts",
+    "e2e"
+  ]
 }

@@ -1,0 +1,18 @@
+[Unit]
+Description=Think Aloud authenticated API
+After=network-online.target docker.service
+Requires=docker.service
+[Service]
+User=interview
+Group=interview
+WorkingDirectory=/opt/think-aloud/current
+EnvironmentFile=/etc/think-aloud/runtime.env
+ExecStart=/opt/think-aloud/current/.venv/bin/python -m uvicorn server.app:create_app --factory --host 127.0.0.1 --port 8000 --no-access-log
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/think-aloud
+[Install]
+WantedBy=multi-user.target
