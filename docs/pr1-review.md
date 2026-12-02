@@ -44,4 +44,3 @@ The screenshots below use deterministic sample-run and transcription fixtures, n
 See README for executable checks. Browser tests use deterministic sample-run and transcription responses; the Docker suite separately executes real Python, timeouts, memory/output limits, forbidden writes, network attempts, and missing credentials. The Postgres suite separately checks real role-based visibility and stale revisions.
 
 Live Supabase, speech, Cloudflare, and AWS smoke tests require configured accounts. On the current workstation Docker and Postgres are unavailable; those integration suites are registered in CI and skipped locally. GitHub CI executes the real Docker and Postgres checks before integration. No benchmark, live-provider success, deployment success, or grading capability is claimed.
-
