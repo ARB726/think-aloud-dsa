@@ -27,6 +27,32 @@ test("system design prompts guide a saved explanation", async ({ page }) => {
   );
 });
 
+test("LeetCode practice validates links and preserves notes on refresh", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.getByText("Practice a LeetCode problem", { exact: true }).click();
+  const url = page.getByLabel("LeetCode problem URL");
+  await url.fill("https://example.com/problems/two-sum/");
+  await page.getByRole("button", { name: "Add problem" }).click();
+  await expect(page.getByText("Enter a LeetCode problem link.")).toBeVisible();
+  await url.fill(
+    "https://leetcode.com/problems/two-sum/description/?envType=study-plan",
+  );
+  await page.getByRole("button", { name: "Add problem" }).click();
+  await page.getByText("two sum", { exact: true }).click();
+  await expect(
+    page.getByRole("link", { name: "Open on LeetCode" }),
+  ).toHaveAttribute("href", "https://leetcode.com/problems/two-sum/");
+  await page.getByLabel("Practice notes").fill("Look up the complement.");
+  await page.reload();
+  await page.getByText("Practice a LeetCode problem", { exact: true }).click();
+  await page.getByText("two sum", { exact: true }).click();
+  await expect(page.getByLabel("Practice notes")).toHaveValue(
+    "Look up the complement.",
+  );
+});
+
 test("draft survives refresh, sample fixture is revision-bound, denied mic permits typing", async ({
   page,
 }) => {

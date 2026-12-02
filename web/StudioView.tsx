@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import { Brand, Icon, type IconName } from "./Icon";
 import { LoginScreen } from "./LoginScreen";
+import { LeetCodePractice } from "./LeetCodePractice";
 import type { Attempt, Problem, Run, Session } from "./types";
 
 type Props = {
@@ -757,6 +758,9 @@ export function StudioView(props: Props) {
               </div>
             </section>
           </main>
+          <aside className="external-practice" aria-label="LeetCode practice">
+            <LeetCodePractice key={session.email} email={session.email} />
+          </aside>
           <footer>
             <span>
               <Icon name="shield" />
