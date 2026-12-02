@@ -5,7 +5,6 @@ from threading import BoundedSemaphore
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -165,10 +164,7 @@ def create_app(store=None, auth=None, runner=None):
             audio.clear()
 
     if os.path.isdir("dist"):
-        app.mount("/assets", StaticFiles(directory="dist/assets"), name="assets")
-
-        @app.get("/")
-        def index():
-            return FileResponse("dist/index.html", headers={"Cache-Control": "no-store"})
+        # API routes stay ahead of the exported frontend, including Next's /_next assets.
+        app.mount("/", StaticFiles(directory="dist", html=True), name="workspace")
 
     return app

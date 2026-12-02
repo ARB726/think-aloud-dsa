@@ -80,7 +80,9 @@ test("second student cannot open the first student attempt", async ({
   const sam = await second.newPage();
   await signIn(sam, "sam@example.test");
   await sam.goto(attemptUrl);
-  await expect(sam.getByRole("alert")).toContainText("Attempt not found");
+  await expect(
+    sam.getByRole("alert").filter({ hasText: "Attempt not found" }),
+  ).toBeVisible();
   await expect(sam.getByLabel("Python code")).toHaveCount(0);
   await first.close();
   await second.close();
@@ -183,9 +185,11 @@ test("conflicting tab preserves local text and does not overwrite the server", a
     page.getByText("All changes saved", { exact: true }),
   ).toBeVisible();
   await other.getByLabel("Python code").fill("# second tab local edit");
-  await expect(other.getByRole("alert")).toContainText(
-    "Draft changed in another tab",
-  );
+  await expect(
+    other
+      .getByRole("alert")
+      .filter({ hasText: "Draft changed in another tab" }),
+  ).toBeVisible();
   await expect(other.getByLabel("Python code")).toHaveValue(
     "# second tab local edit",
   );

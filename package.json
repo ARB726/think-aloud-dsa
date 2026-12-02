@@ -4,18 +4,19 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "tsc -b && vite build",
-    "typecheck": "tsc -b",
+    "dev": "next dev --hostname 127.0.0.1 --port 5173",
+    "build": "next build --webpack && node tools/prepare-static.mjs",
+    "typecheck": "next typegen && tsc --noEmit",
     "test:e2e": "playwright test",
     "test:cloud": "tsc -p cloud/tsconfig.json && node --test cloud/worker.test.mjs",
-    "format:check": "prettier --check web cloud e2e *.ts *.json *.jsonc",
+    "format:check": "prettier --check app web cloud e2e tools *.ts *.json *.jsonc",
     "cloud:check": "wrangler deploy --dry-run --outdir .local/worker",
     "cloud:deploy": "npm run build && wrangler deploy"
   },
   "dependencies": {
-    "react": "19.0.0",
-    "react-dom": "19.0.0"
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "overrides": {
     "ws": "8.23.0"
@@ -27,7 +28,6 @@
     "@types/react-dom": "19.0.2",
     "prettier": "3.7.4",
     "typescript": "5.7.2",
-    "vite": "6.4.6",
     "wrangler": "4.170.0"
   }
 }
