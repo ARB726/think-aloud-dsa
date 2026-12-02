@@ -1179,6 +1179,15 @@ button > svg {
 .hint p {
   margin: 8px 0 0;
 }
+.hint dl {
+  margin-bottom: 0;
+}
+.hint dt {
+  font-weight: 650;
+}
+.hint dd {
+  margin: 4px 0 12px;
+}
 .editor-wrap {
   overflow: hidden;
   min-height: 350px;
