@@ -1,0 +1,119 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Think Aloud API and isolated Python host behind an outbound Cloudflare Tunnel; no inbound ports.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    ref: [docs/deployment.md]
+    must: [No student code on the host interpreter, No secrets in user data, Supabase remains the relational authority]
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Existing subnet with outbound Internet access for SSM and Cloudflare Tunnel.
+  ImageId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  RuntimeSecretArn:
+    Type: String
+    AllowedPattern: 'arn:[a-z-]+:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+'
+    Description: Existing secret containing the server dotenv file. The value is never a template parameter.
+Resources:
+  Releases:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Immutable verified source artifacts for SSM installation and rollback.
+        must: [Private releases only, Retain artifacts on replacement and deletion]
+    Properties:
+      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 } }]
+      VersioningConfiguration: { Status: Enabled }
+  ReleasesPolicy:
+    Type: AWS::S3::BucketPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Reject artifact transport without TLS.
+        must: [Deny insecure transport]
+    Properties:
+      Bucket: !Ref Releases
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource: [!GetAtt Releases.Arn, !Sub '${Releases.Arn}/*']
+            Condition: { Bool: { 'aws:SecureTransport': 'false' } }
+  HostRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: SSM administration plus access to this stack's release artifacts and one runtime secret.
+        must: [No application-wide AWS credentials in containers, Scope secret and source access]
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ec2.amazonaws.com }, Action: 'sts:AssumeRole' }]
+      ManagedPolicyArns: [!Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore']
+      Policies:
+        - PolicyName: RuntimeInputs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: 's3:GetObject', Resource: !Sub '${Releases.Arn}/releases/*' }
+              - { Effect: Allow, Action: 'secretsmanager:GetSecretValue', Resource: !Ref RuntimeSecretArn }
+  HostProfile:
+    Type: AWS::IAM::InstanceProfile
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Attach the scoped host identity without static credentials.
+        must: [Use HostRole only]
+    Properties: { Roles: [!Ref HostRole] }
+  HostSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Cloudflare Tunnel and SSM both connect outbound; public listeners are unnecessary.
+        must: [Keep ingress empty]
+    Properties:
+      GroupDescription: Outbound-only API and runner host
+      VpcId: !Ref VpcId
+      SecurityGroupEgress: [{ IpProtocol: '-1', CidrIp: 0.0.0.0/0 }]
+  Host:
+    Type: AWS::EC2::Instance
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Small initial Docker execution host; API binds loopback and code containers have no networking.
+        must: [Require IMDSv2, Encrypted root disk, No inbound security group rules, No public demo auth]
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: t3.small
+      CreditSpecification: { CPUCredits: standard }
+      IamInstanceProfile: !Ref HostProfile
+      MetadataOptions: { HttpTokens: required, HttpPutResponseHopLimit: 1, HttpEndpoint: enabled }
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          AssociatePublicIpAddress: true
+          SubnetId: !Ref SubnetId
+          GroupSet: [!Ref HostSecurityGroup]
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs: { VolumeSize: 16, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true }
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -euo pipefail
+          dnf install -y docker python3.12 python3.12-pip
+          systemctl enable --now docker
+          useradd --system --create-home --groups docker interview
+          install -d -o interview -g interview /opt/think-aloud
+      Tags: [{ Key: Name, Value: !Sub '${AWS::StackName}-api-runner' }]
+Outputs:
+  InstanceId: { Value: !Ref Host, Description: SSM target for installation and smoke checks }
+  ReleaseBucket: { Value: !Ref Releases, Description: Upload releases/<verified-commit>.tar.gz here }
+  ResolvedAmi: { Value: !Ref ImageId, Description: Record this resolved AMI with the deployment }
