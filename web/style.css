@@ -1188,6 +1188,28 @@ button > svg {
 .hint dd {
   margin: 4px 0 12px;
 }
+.external-practice {
+  margin: 0 24px 16px;
+}
+.external-practice form,
+.external-practice label {
+  display: grid;
+  gap: 6px;
+}
+.external-practice form {
+  margin-top: 12px;
+  max-width: 420px;
+}
+.external-practice form button {
+  justify-self: start;
+}
+.external-practice details details {
+  margin-top: 12px;
+}
+.external-practice a {
+  display: inline-block;
+  margin: 8px 0;
+}
 .editor-wrap {
   overflow: hidden;
   min-height: 350px;
