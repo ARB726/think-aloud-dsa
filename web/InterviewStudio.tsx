@@ -1,6 +1,6 @@
+"use client";
+
 import React, { useEffect, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
-import "./style.css";
 
 type Session = { access_token: string; refresh_token: string; email: string };
 type Attempt = {
@@ -32,7 +32,7 @@ class ApiError extends Error {
   }
 }
 
-function App() {
+export default function InterviewStudio() {
   const [session, setSession] = useState<Session | null>(() =>
     JSON.parse(localStorage.getItem("session") || "null"),
   );
@@ -821,5 +821,3 @@ function App() {
     </div>
   );
 }
-
-createRoot(document.getElementById("root")!).render(<App />);
