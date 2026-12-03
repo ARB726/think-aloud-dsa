@@ -2,6 +2,7 @@ import os
 
 import pytest
 
+from server.languages import LANGUAGES
 from server.runner import DockerRunner, RunnerUnavailable
 
 pytestmark = [
@@ -25,6 +26,14 @@ def test_real_python_sample_execution():
 """)
     assert result["error"] is None
     assert len(result["results"]) == 3 and all(r["passed"] for r in result["results"])
+
+
+@pytest.mark.parametrize("language", ["javascript", "c", "cpp", "java", "rust"])
+def test_language_starter_executes_all_samples(language):
+    result = DockerRunner().run(LANGUAGES[language].starter, language)
+    assert result["error"] is None
+    assert [case["actual"] for case in result["results"]] == [0, 0, 0]
+    assert [case["passed"] for case in result["results"]] == [False, False, True]
 
 
 @pytest.mark.parametrize(
