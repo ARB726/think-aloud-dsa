@@ -29,15 +29,23 @@ class RunOutput(BaseModel):
 
 
 class DockerRunner:
+    compiled_image = "think-aloud-runner-compiled:1"
     images = {
         "python3": "think-aloud-runner:1",
         "javascript": "think-aloud-runner-javascript:1",
+        "c": compiled_image,
+        "cpp": compiled_image,
+        "java": compiled_image,
+        "rust": compiled_image,
     }
 
     def run(self, code, language="python3"):
         image = self.images.get(language)
         if image is None:
             raise RunnerUnavailable("No isolated runner is available for this language")
+        compiled = image == self.compiled_image
+        timeout = 60 if compiled else 8
+        memory = "512m" if compiled else "96m"
         name = f"think-aloud-{uuid.uuid4().hex}"
         command = [
             "docker",
@@ -52,18 +60,20 @@ class DockerRunner:
             "--cap-drop=ALL",
             "--security-opt=no-new-privileges",
             "--user=65534:65534",
-            "--memory=96m",
-            "--memory-swap=96m",
-            "--cpus=0.5",
-            "--pids-limit=16",
+            f"--memory={memory}",
+            f"--memory-swap={memory}",
+            "--cpus=1" if compiled else "--cpus=0.5",
+            "--pids-limit=48" if compiled else "--pids-limit=16",
             "--ulimit",
             "nofile=32:32",
             "--ulimit",
-            "fsize=16384:16384",
+            "fsize=8388608:8388608" if compiled else "fsize=16384:16384",
             "--tmpfs",
-            "/tmp:rw,noexec,nosuid,size=1m",
+            "/tmp:rw,exec,nosuid,nodev,size=32m" if compiled else "/tmp:rw,noexec,nosuid,size=1m",
             image,
         ]
+        if compiled:
+            command.append(language)
         process = None
         try:
             process = subprocess.Popen(
@@ -90,14 +100,14 @@ class DockerRunner:
 
             writer = threading.Thread(target=feed_input, daemon=True)
             writer.start()
-            process.wait(timeout=8)
+            process.wait(timeout=timeout)
             writer.join(timeout=1)
             reader.join(timeout=1)
             if process.returncode or len(output) > 32768 or reader.is_alive() or writer.is_alive():
                 raise RunnerUnavailable("Runner unavailable or execution limit exceeded")
             return RunOutput.model_validate_json(bytes(output)).model_dump()
         except subprocess.TimeoutExpired:
-            raise RunnerUnavailable("Execution timed out (8 second limit)") from None
+            raise RunnerUnavailable(f"Execution timed out ({timeout} second limit)") from None
         except (OSError, ValueError):
             raise RunnerUnavailable(
                 "Isolated runner unavailable. Start Docker and build the runner image."
