@@ -1,0 +1,217 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from fastapi.testclient import TestClient
+
+from server.app import create_app
+from server.auth import Auth
+from server.interview_store import InterviewStore
+from server.interviewer import GeminiInterviewer, InterviewProviderUnavailable
+from server.problem import PROBLEM
+from server.runner import RunnerUnavailable
+from server.store import Store
+from tests.conftest import login
+
+
+class Provider(GeminiInterviewer):
+    def __init__(self):
+        super().__init__("secret", "gemini-4-live", "gemini-score")
+        self.calls = []
+        self.fail = set()
+        self.evidence = 1
+
+    def request(self, endpoint, body):
+        self.calls.append((endpoint, body))
+        if endpoint in self.fail:
+            raise InterviewProviderUnavailable
+        if endpoint == "auth_tokens":
+            return {"name": "short-lived-token"}
+        entries = [
+            {"category": category, "score": 5, "evidence": [self.evidence], "feedback": "Clear explanation"}
+            for category in ("reasoning", "edge_cases", "complexity")
+        ]
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps({"entries": entries})}]}}]}
+
+
+class Runner:
+    def __init__(self):
+        self.fail = False
+        self.calls = []
+
+    def run(self, code, language="python3"):
+        self.calls.append((code, language))
+        if self.fail:
+            raise RunnerUnavailable
+        return {"error": None, "results": [{"passed": True} for _ in PROBLEM["samples"]]}
+
+
+@pytest.fixture
+def interview(tmp_path):
+    store = Store(f"sqlite:///{tmp_path / 'interviews.db'}")
+    provider, runner = Provider(), Runner()
+    with TestClient(create_app(store, Auth(demo=True), runner, provider)) as client:
+        owner = login(client)
+        attempt = client.post("/api/attempts", headers=owner).json()
+        path = f"/api/attempts/{attempt['id']}/interviews"
+        yield client, owner, path, provider, runner
+
+
+def start(client, headers, path):
+    response = client.post(path, headers=headers, json={"revision": 0})
+    assert response.status_code == 201, response.text
+    return f"{path}/{response.json()['id']}"
+
+
+def score(client, headers, path):
+    response = client.post(
+        f"{path}/finish",
+        headers=headers,
+        json={
+            "revision": 0,
+            "turns": [{"speaker": "learner", "text": "Each pointer moves forward."}],
+        },
+    )
+    if response.status_code == 202:
+        scorecard = client.get(path, headers=headers).json()["scorecard"]
+        if scorecard is not None:
+            return client.post(f"{path}/finish", headers=headers, json={"revision": 0, "turns": []})
+    return response
+
+
+def test_one_active_session_and_expiry_are_enforced_in_storage(tmp_path):
+    store = Store(f"sqlite:///{tmp_path / 'interviews.db'}")
+    owner = "owner"
+    attempt_id = store.create(owner, PROBLEM)["id"]
+    interviews = InterviewStore(store.engine)
+    with ThreadPoolExecutor(2) as pool:
+        starts = list(pool.map(lambda _: interviews.start(owner, attempt_id, 10, 20), range(2)))
+    assert starts.count(None) == 1
+    first = next(identity for identity in starts if identity is not None)
+    assert interviews.get("other", attempt_id, first) is None
+    assert interviews.start(owner, attempt_id, 20, 30)
+    assert interviews.get(owner, attempt_id, first)["status"] == "expired"
+
+
+def test_start_mints_one_token_with_audio_captions_and_frozen_context(interview):
+    client, owner, path, provider, _ = interview
+    response = client.post(path, headers=owner, json={"revision": 0})
+    assert response.status_code == 201
+    assert response.json()["token"] == "short-lived-token"
+    assert "secret" not in response.text
+    endpoint, body = provider.calls[0]
+    assert endpoint == "auth_tokens" and body["uses"] == 1
+    setup = body["bidiGenerateContentSetup"]
+    assert setup["generationConfig"]["responseModalities"] == ["AUDIO"]
+    assert setup["inputAudioTranscription"] == setup["outputAudioTranscription"] == {}
+    assert "quiet_window" in setup["systemInstruction"]["parts"][0]["text"]
+    assert client.get("/api/config").json()["live_interview"]
+
+
+def test_only_attempt_owner_can_start_finish_or_read(interview):
+    client, owner, path, _, _ = interview
+    stranger = login(client, "sam@example.test")
+    assert client.post(path, json={"revision": 0}).status_code == 401
+    assert client.post(path, headers=stranger, json={"revision": 0}).status_code == 404
+    session = start(client, owner, path)
+    assert score(client, stranger, session).status_code == 404
+    assert client.get(session, headers=stranger).status_code == 404
+    assert client.delete(session, headers=stranger).status_code == 404
+
+
+def test_score_uses_saved_revision_and_replays_after_draft_edit(interview):
+    client, owner, path, provider, runner = interview
+    session = start(client, owner, path)
+    result = score(client, owner, session)
+    assert result.status_code == 200
+    card = result.json()
+    assert card["revision"] == 0 and card["total"] == 100
+    assert card["rubric"][0]["evidence"] == [{"ordinal": 1, "text": "Each pointer moves forward."}]
+    assert (
+        client.put(
+            path.rsplit("/", 1)[0],
+            headers=owner,
+            json={
+                "revision": 0,
+                "code": "new draft",
+                "transcript": "new notes",
+            },
+        ).status_code
+        == 200
+    )
+    assert score(client, owner, session).json() == card
+    assert client.get(session, headers=owner).json()["scorecard"] == card
+    assert runner.calls == [(PROBLEM["starter"], "python3")]
+    assert len(provider.calls) == 2
+
+
+def test_concurrent_finish_requests_compute_only_one_scorecard(interview):
+    client, owner, path, _, runner = interview
+    session = start(client, owner, path)
+    with ThreadPoolExecutor(2) as pool:
+        responses = list(pool.map(lambda _: score(client, owner, session), range(2)))
+    assert any(response.status_code == 200 for response in responses)
+    assert all(response.status_code in {200, 202} for response in responses)
+    final = client.get(session, headers=owner).json()
+    assert final["status"] == "complete" and final["scorecard"]["total"] == 100
+    assert len(runner.calls) == 1
+
+
+def test_stale_finish_and_oversized_turns_are_rejected(interview):
+    client, owner, path, _, _ = interview
+    session = start(client, owner, path)
+    assert (
+        client.post(
+            f"{session}/finish",
+            headers=owner,
+            json={
+                "revision": 20,
+                "turns": [],
+            },
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"{session}/finish",
+            headers=owner,
+            json={
+                "revision": 0,
+                "turns": [{"speaker": "learner", "text": "a" * 3001}],
+            },
+        ).status_code
+        == 422
+    )
+    assert client.post(f"{session}/finish", headers=owner, content=b"x" * 180_001).status_code == 413
+
+
+def test_rubric_rejects_missing_evidence_without_inventing_total(interview):
+    client, owner, path, provider, _ = interview
+    provider.evidence = 99
+    card = score(client, owner, start(client, owner, path)).json()
+    assert card["sample"] == {"passed": 3, "total": 3}
+    assert all(entry["score"] is None and entry["evidence"] == [] for entry in card["rubric"])
+    assert card["total"] is None
+
+
+def test_correctness_and_rubric_fail_independently(interview):
+    client, owner, path, provider, runner = interview
+    runner.fail = True
+    card = score(client, owner, start(client, owner, path)).json()
+    assert card["sample"] is None and card["rubric"] and card["total"] is None
+    runner.fail = False
+    provider.fail.add("models/gemini-score:generateContent")
+    card = score(client, owner, start(client, owner, path)).json()
+    assert card["sample"] == {"passed": 3, "total": 3}
+    assert card["rubric"] is None and card["total"] is None
+
+
+def test_provider_failure_releases_attempt_for_retry(interview):
+    client, owner, path, provider, _ = interview
+    provider.fail.add("auth_tokens")
+    assert client.post(path, headers=owner, json={"revision": 0}).status_code == 503
+    provider.fail.clear()
+    session = start(client, owner, path)
+    assert client.delete(session, headers=owner).status_code == 204
+    assert score(client, owner, session).status_code == 410
+    assert start(client, owner, path)

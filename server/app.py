@@ -1,15 +1,20 @@
+import json
 import os
 import secrets
 from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
+from time import time
+from typing import Literal
 
 import httpx
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from server.auth import Auth
+from server.interview_store import FINISH_GRACE_SECONDS, InterviewStore
+from server.interviewer import LIVE_SECONDS, GeminiInterviewer, InterviewProviderUnavailable
 from server.problem import PROBLEM
 from server.runner import DockerRunner, RunnerUnavailable
 from server.store import Store
@@ -31,7 +36,16 @@ class Checkpoint(BaseModel):
     revision: int = Field(ge=0)
 
 
-def create_app(store=None, auth=None, runner=None):
+class InterviewTurn(BaseModel):
+    speaker: Literal["learner", "interviewer"]
+    text: str = Field(min_length=1, max_length=3000)
+
+
+class InterviewFinish(Checkpoint):
+    turns: list[InterviewTurn] = Field(max_length=80)
+
+
+def create_app(store=None, auth=None, runner=None, interviewer=None):
     demo = os.getenv("DEMO_MODE") == "1"
     if (
         auth is None
@@ -43,6 +57,8 @@ def create_app(store=None, auth=None, runner=None):
     auth = auth or Auth(demo, os.getenv("SUPABASE_URL", ""), os.getenv("SUPABASE_PUBLISHABLE_KEY", ""))
     runner = runner or DockerRunner()
     slots = BoundedSemaphore(2)
+    interviews = InterviewStore(store.engine)
+    interviewer = interviewer or GeminiInterviewer.from_environment()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -74,7 +90,11 @@ def create_app(store=None, auth=None, runner=None):
 
     @app.get("/api/config")
     def config():
-        return {"demo": auth.demo, "transcription": bool(os.getenv("SPEECH_URL"))}
+        return {
+            "demo": auth.demo,
+            "transcription": bool(os.getenv("SPEECH_URL")),
+            "live_interview": interviewer.ready,
+        }
 
     @app.post("/api/auth/login")
     def login(body: Credentials):
@@ -104,6 +124,121 @@ def create_app(store=None, auth=None, runner=None):
                 409, "Draft changed in another tab. Your local text is preserved; copy it before reloading."
             )
         return owned(attempt_id, user)
+
+    @app.post("/api/attempts/{attempt_id}/interviews", status_code=201)
+    def start_interview(attempt_id: str, checkpoint: Checkpoint, user=Depends(owner)):
+        row = owned(attempt_id, user)
+        if not interviewer.ready:
+            raise HTTPException(503, "Live interviews are unavailable. You can continue by typing.")
+        if row["revision"] != checkpoint.revision or row["status"] != "draft":
+            raise HTTPException(409, "Save the latest draft before starting an interview")
+        now = int(time())
+        expires_at = now + LIVE_SECONDS
+        identity = interviews.start(user, attempt_id, now, expires_at)
+        if identity is None:
+            raise HTTPException(409, "End your active live interview before starting another")
+        try:
+            offer = interviewer.start(PROBLEM, row, now, expires_at)
+        except InterviewProviderUnavailable:
+            interviews.cancel(user, attempt_id, identity)
+            raise HTTPException(503, "Live voice could not connect. You can continue by typing.") from None
+        return {**offer, "id": identity, "expires_at": expires_at}
+
+    @app.get("/api/attempts/{attempt_id}/interviews/{identity}")
+    def read_interview(attempt_id: str, identity: str, user=Depends(owner)):
+        session = interviews.get(user, attempt_id, identity)
+        if session is None:
+            raise HTTPException(404, "Interview not found")
+        return {"status": session["status"], "scorecard": json.loads(session["scorecard"] or "null")}
+
+    @app.delete("/api/attempts/{attempt_id}/interviews/{identity}", status_code=204)
+    def cancel_interview(attempt_id: str, identity: str, user=Depends(owner)):
+        if interviews.get(user, attempt_id, identity) is None:
+            raise HTTPException(404, "Interview not found")
+        interviews.cancel(user, attempt_id, identity)
+
+    async def interview_payload(request: Request):
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > 180_000:
+                raise HTTPException(413, "Interview transcript is too large")
+            body.extend(chunk)
+        try:
+            return InterviewFinish.model_validate_json(body)
+        except ValidationError:
+            raise HTTPException(422, "Invalid interview transcript") from None
+
+    @app.post("/api/attempts/{attempt_id}/interviews/{identity}/finish")
+    def finish_interview(
+        attempt_id: str,
+        identity: str,
+        background: BackgroundTasks,
+        response: Response,
+        body=Depends(interview_payload),
+        user=Depends(owner),
+    ):
+        row = owned(attempt_id, user)
+        session = interviews.get(user, attempt_id, identity)
+        if session is None:
+            raise HTTPException(404, "Interview not found")
+        if session["scorecard"] is not None:
+            return json.loads(session["scorecard"])
+        if body.language not in DockerRunner.images:
+            raise HTTPException(422, "No isolated runner is available for this language")
+        if session["status"] == "active" and (row["revision"] != body.revision or row["status"] != "draft"):
+            raise HTTPException(409, "Save the latest draft before ending the interview")
+        turns = [dict(turn.model_dump(), ordinal=i) for i, turn in enumerate(body.turns, 1)]
+        claim = interviews.claim(user, row, identity, body.language, turns, int(time()))
+        if claim is None:
+            session = interviews.get(user, attempt_id, identity)
+            if session["scorecard"] is not None:
+                return json.loads(session["scorecard"])
+            if session["status"] == "finishing":
+                response.status_code = 202
+                return {"status": "finishing"}
+            if session["status"] in {"expired", "cancelled"} or (
+                session["status"] == "active" and session["expires_at"] + FINISH_GRACE_SECONDS <= int(time())
+            ):
+                raise HTTPException(410, "This live interview has ended")
+            raise HTTPException(409, "Save the latest draft before ending the interview")
+        claim_id, snapshot = claim
+        background.add_task(produce_scorecard, identity, claim_id, snapshot)
+        response.status_code = 202
+        return {"status": "finishing"}
+
+    def produce_scorecard(identity, claim_id, snapshot):
+        sample = None
+        if slots.acquire(blocking=False):
+            try:
+                result = run_code(snapshot["code"], snapshot["language"])
+                if result["error"] is None and len(result["results"]) == len(PROBLEM["samples"]):
+                    sample = {
+                        "passed": sum(item["passed"] for item in result["results"]),
+                        "total": len(PROBLEM["samples"]),
+                    }
+            except RunnerUnavailable:
+                pass
+            finally:
+                slots.release()
+        rubric = interviewer.assess(PROBLEM, snapshot) if interviewer.ready else None
+        weights = {"reasoning": 30, "edge_cases": 15, "complexity": 15}
+        total = None
+        if sample is not None and rubric is not None and all(entry["score"] is not None for entry in rubric):
+            total = round(
+                sample["passed"] / sample["total"] * 40
+                + sum(weights[entry["category"]] * entry["score"] / 5 for entry in rubric)
+            )
+        scorecard = {
+            "revision": snapshot["revision"],
+            "language": snapshot["language"],
+            "sample": sample,
+            "rubric": rubric,
+            "total": total,
+        }
+        interviews.complete(identity, claim_id, scorecard)
+
+    def run_code(code, language):
+        return runner.run(code) if language == "python3" else runner.run(code, language)
 
     @app.post("/api/attempts/{attempt_id}/runs")
     def run(attempt_id: str, checkpoint: Checkpoint, user=Depends(owner)):
