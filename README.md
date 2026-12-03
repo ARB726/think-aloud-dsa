@@ -10,11 +10,15 @@ Requires Node 22+, Python 3.12 via [uv](https://docs.astral.sh/uv/), and Docker 
 uv sync --locked
 npm ci --ignore-scripts
 docker build -t think-aloud-runner:1 runner
+docker build -t think-aloud-runner-javascript:1 runner/javascript
+docker build -t think-aloud-runner-compiled:1 runner/compiled
 $env:DEMO_MODE = '1'
 uv run uvicorn server.app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal, run `npm run dev` and open http://127.0.0.1:5173. Local demo sign-in: `alex@example.test` or `sam@example.test`, password `practice-local`. Demo auth is explicitly enabled, uses process-local signed sessions, and is unsuitable for public hosting. Restarting the API requires signing in again; drafts remain in `drafts.db`.
+
+The sample-run API accepts a saved `revision` and an optional `language`. Use `python3` (the default), `javascript`, `c`, `cpp`, `java`, or `rust`. The studio currently requests Python 3.
 
 Without Docker, the editor, drafts, recording, and typed explanations work; **Run samples** reports that the isolated runner is unavailable. There is no host execution fallback. Recording needs HTTPS or localhost and permission. Without a speech provider, audio is discarded and the UI tells you to type. Cloud transcription is configured only on the server; see [.env.example](.env.example).
 

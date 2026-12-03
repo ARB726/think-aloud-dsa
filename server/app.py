@@ -29,6 +29,7 @@ class Draft(BaseModel):
 
 class Checkpoint(BaseModel):
     revision: int = Field(ge=0)
+    language: str = Field(default="python3", max_length=32)
 
 
 def create_app(store=None, auth=None, runner=None):
@@ -110,10 +111,16 @@ def create_app(store=None, auth=None, runner=None):
         row = owned(attempt_id, user)
         if row["revision"] != checkpoint.revision:
             raise HTTPException(409, "Save the latest draft before running")
+        if checkpoint.language not in DockerRunner.images:
+            raise HTTPException(422, "No isolated runner is available for this language")
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Runner busy. Try again shortly.")
         try:
-            result = runner.run(row["code"])
+            result = (
+                runner.run(row["code"])
+                if checkpoint.language == "python3"
+                else runner.run(row["code"], checkpoint.language)
+            )
         except RunnerUnavailable as exc:
             raise HTTPException(503, str(exc)) from None
         finally:
@@ -124,7 +131,12 @@ def create_app(store=None, auth=None, runner=None):
                 attempt_id,
                 row["revision"],
                 "sample.run",
-                {"code": row["code"], "result": result, "problem_version": row["problem_version"]},
+                {
+                    "code": row["code"],
+                    "language": checkpoint.language,
+                    "result": result,
+                    "problem_version": row["problem_version"],
+                },
             )
         return {**result, **evidence}
 
