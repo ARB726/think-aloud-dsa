@@ -23,6 +23,8 @@ type Props = {
   mic: string;
   recording: boolean;
   transcribing: boolean;
+  liveVoice: boolean;
+  liveInterview: React.ReactNode;
   conflict: boolean;
   onEmail: (value: string) => void;
   onPassword: (value: string) => void;
@@ -639,6 +641,7 @@ export function StudioView(props: Props) {
                 <span className="panel-meta">LIVE NOTES</span>
               </div>
               <div className="transcript-body">
+                {props.liveInterview}
                 <div
                   className={`recording-card ${recording ? "is-recording" : ""}`}
                 >
@@ -677,7 +680,11 @@ export function StudioView(props: Props) {
                   </p>
                   <button
                     className={recording ? "record stop" : "record"}
-                    disabled={transcribing || mic === "Requesting microphone…"}
+                    disabled={
+                      props.liveVoice ||
+                      transcribing ||
+                      mic === "Requesting microphone…"
+                    }
                     onClick={() =>
                       recording ? props.onStop() : void props.onRecord()
                     }

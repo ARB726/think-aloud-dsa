@@ -1336,6 +1336,17 @@ kbd {
   gap: 7px;
   margin-bottom: 14px;
 }
+.live-interview-card {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.live-interview-card [aria-label="Live interview captions"] {
+  max-height: 15rem;
+  overflow-y: auto;
+}
+.live-interview-card button {
+  margin: 0.25rem 0.25rem 0.25rem 0;
+}
 .recording-card .mic-symbol {
   margin: 0;
 }
