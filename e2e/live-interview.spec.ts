@@ -1,0 +1,256 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function prepare(page: Page, deny = false) {
+  await page.route("**/api/config", (route) =>
+    route.fulfill({
+      json: { demo: true, transcription: false, live_interview: true },
+    }),
+  );
+  await page.route("**/api/attempts/*/interviews", (route) =>
+    route.fulfill({
+      status: 201,
+      json: {
+        id: "live-fixture",
+        token: "ephemeral",
+        setup: { model: "models/gemini-4-live" },
+        expires_at: Date.now() / 1000 + 60,
+      },
+    }),
+  );
+  await page.route("**/api/attempts/*/interviews/live-fixture", (route) =>
+    route.fulfill({ status: 204 }),
+  );
+  await page.addInitScript((denyMicrophone) => {
+    const fixture = {
+      stopped: 0,
+      closed: 0,
+      played: 0,
+      sent: [] as string[],
+      disconnect: () => {},
+    };
+    Object.assign(window, { interviewFixture: fixture });
+    Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
+      value: async () => {
+        if (denyMicrophone) throw new DOMException("Denied", "NotAllowedError");
+        return {
+          getTracks: () => [
+            {
+              stop() {
+                fixture.stopped++;
+              },
+            },
+          ],
+        };
+      },
+    });
+    class MockAudio {
+      state = "running";
+      currentTime = 1;
+      destination = {};
+      audioWorklet = { addModule: async () => {} };
+      async resume() {}
+      async close() {
+        this.state = "closed";
+      }
+      createMediaStreamSource() {
+        return { connect() {} };
+      }
+      createBuffer() {
+        return { getChannelData: () => new Float32Array(1), duration: 0.02 };
+      }
+      createBufferSource() {
+        return {
+          connect() {},
+          start() {
+            fixture.played++;
+          },
+          stop() {},
+        };
+      }
+    }
+    class MockWorklet {
+      port: { onmessage?: (event: { data: Uint8Array }) => void } = {};
+      connect() {}
+      disconnect() {}
+    }
+    class MockSocket {
+      static OPEN = 1;
+      readyState = 1;
+      bufferedAmount = 0;
+      onopen?: () => void;
+      onmessage?: (event: { data: string }) => void;
+      onclose?: () => void;
+      constructor() {
+        fixture.disconnect = () => {
+          this.readyState = 3;
+          this.onclose?.();
+        };
+        setTimeout(() => this.onopen?.());
+      }
+      receive(data: object) {
+        this.onmessage?.({ data: JSON.stringify(data) });
+      }
+      send(raw: string) {
+        fixture.sent.push(raw);
+        const data = JSON.parse(raw);
+        if (data.setup) setTimeout(() => this.receive({ setupComplete: {} }));
+        if (data.realtimeInput?.text) {
+          setTimeout(() => {
+            const inlineData = {
+              mimeType: "audio/pcm;rate=24000",
+              data: "AAA=",
+            };
+            this.receive({
+              serverContent: {
+                outputTranscription: { text: "Explain the window." },
+                modelTurn: { parts: [{ inlineData }] },
+                turnComplete: true,
+              },
+            });
+            this.receive({
+              serverContent: {
+                inputTranscription: { text: "Use two pointers." },
+              },
+            });
+            this.receive({
+              serverContent: {
+                outputTranscription: { text: "Why is it linear?" },
+                modelTurn: { parts: [{ inlineData }] },
+                turnComplete: true,
+              },
+            });
+          });
+        }
+        if (data.realtimeInput?.audioStreamEnd) {
+          setTimeout(() =>
+            this.receive({
+              serverContent: {
+                inputTranscription: { text: "Each pointer moves once." },
+                turnComplete: true,
+              },
+            }),
+          );
+        }
+      }
+      close() {
+        this.readyState = 3;
+        fixture.closed++;
+      }
+    }
+    Object.assign(window, {
+      AudioContext: MockAudio,
+      AudioWorkletNode: MockWorklet,
+      WebSocket: MockSocket,
+    });
+  }, deny);
+  await page.goto("/");
+  await page.getByLabel("Email", { exact: true }).fill("alex@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("practice-local");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Live AI interview" }),
+  ).toBeVisible();
+}
+
+test("live controls play two spoken questions, capture final captions, and show the scorecard", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.route("**/api/attempts/*/interviews/live-fixture", (route) =>
+    route.fulfill({
+      json: {
+        status: "complete",
+        scorecard: {
+          revision: 1,
+          total: 85,
+          sample: { passed: 3, total: 3 },
+          rubric: [
+            {
+              category: "reasoning",
+              score: 4,
+              evidence: [{ ordinal: 2, text: "Use two pointers." }],
+              feedback: "Explain the invariant.",
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.route(
+    "**/api/attempts/*/interviews/live-fixture/finish",
+    (route) => {
+      expect(
+        route
+          .request()
+          .postDataJSON()
+          .turns.map((turn: { text: string }) => turn.text),
+      ).toEqual([
+        "Explain the window.",
+        "Use two pointers.",
+        "Why is it linear?",
+        "Each pointer moves once.",
+      ]);
+      return route.fulfill({ status: 202, json: { status: "finishing" } });
+    },
+  );
+  const start = page.getByRole("button", { name: "Start live interview" });
+  await start.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Why is it linear?")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /record clip|start recording/i }),
+  ).toBeDisabled();
+  await page
+    .getByRole("button", { name: "End interview and get score" })
+    .click();
+  await expect(page.getByText("Overall score 85 out of 100")).toBeVisible();
+  await expect(page.getByText("Explain the invariant.")).toBeVisible();
+  const resources = await page.evaluate(
+    () =>
+      (
+        window as unknown as {
+          interviewFixture: { stopped: number; closed: number; played: number };
+        }
+      ).interviewFixture,
+  );
+  expect(resources.stopped).toBeGreaterThan(0);
+  expect(resources.closed).toBe(1);
+  expect(resources.played).toBe(2);
+});
+
+test("microphone denial leaves typed practice available", async ({ page }) => {
+  await prepare(page, true);
+  await page.getByRole("button", { name: "Start live interview" }).click();
+  await expect(
+    page.getByText("Microphone permission was denied.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Editable transcript")).toBeEditable();
+});
+
+test("a dropped live connection releases the microphone and retains captions", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.getByRole("button", { name: "Start live interview" }).click();
+  await expect(page.getByText("Why is it linear?")).toBeVisible();
+  await page.evaluate(() =>
+    (
+      window as unknown as { interviewFixture: { disconnect: () => void } }
+    ).interviewFixture.disconnect(),
+  );
+  await expect(
+    page.getByText("Live voice disconnected.", { exact: false }),
+  ).toBeVisible();
+  await expect(page.getByText("Use two pointers.")).toBeVisible();
+  await expect(page.getByLabel("Editable transcript")).toBeEditable();
+  await page.getByRole("button", { name: "Close without a score" }).click();
+  await expect(
+    page.getByRole("button", { name: "Start live interview" }),
+  ).toBeVisible();
+  const stopped = await page.evaluate(
+    () =>
+      (window as unknown as { interviewFixture: { stopped: number } })
+        .interviewFixture.stopped,
+  );
+  expect(stopped).toBeGreaterThan(0);
+});
