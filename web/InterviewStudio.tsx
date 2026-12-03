@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 
+import { LiveInterview } from "./LiveInterview";
 import { StudioView } from "./StudioView";
 import type { Attempt, Problem, Run, Session } from "./types";
 
@@ -20,7 +21,11 @@ export default function InterviewStudio() {
   );
   const sessionRef = useRef(session);
   sessionRef.current = session;
-  const [config, setConfig] = useState({ demo: false, transcription: false });
+  const [config, setConfig] = useState({
+    demo: false,
+    transcription: false,
+    live_interview: false,
+  });
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
@@ -37,6 +42,7 @@ export default function InterviewStudio() {
   const [mic, setMic] = useState("Ready to record");
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
+  const [liveVoice, setLiveVoice] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
   const micTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -80,6 +86,7 @@ export default function InterviewStudio() {
         response = await send();
       }
     }
+    if (response.status === 204) return undefined;
     const data = await response.json();
     if (!response.ok)
       throw new ApiError(
@@ -464,6 +471,21 @@ export default function InterviewStudio() {
         transcribing,
       }}
       conflict={conflicted.current}
+      liveVoice={liveVoice}
+      liveInterview={
+        config.live_interview && attempt ? (
+          <LiveInterview
+            key={attempt.id}
+            attemptId={attempt.id}
+            blocked={
+              recording || transcribing || mic === "Requesting microphone…"
+            }
+            api={api}
+            persist={persist}
+            onVoiceUse={setLiveVoice}
+          />
+        ) : null
+      }
       onEmail={setEmail}
       onPassword={setPassword}
       onTab={setTab}
