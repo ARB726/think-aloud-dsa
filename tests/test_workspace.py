@@ -2,12 +2,14 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
+from server.app import create_app
 from server.auth import Auth
 from server.runner import DockerRunner, RunnerUnavailable, RunOutput
 from server.store import Store
 from server.problem import PROBLEM
-from tests.conftest import login
+from tests.conftest import FixtureRunner, login
 
 
 def test_auth_and_full_draft_recovery(client):
@@ -50,6 +52,41 @@ def test_second_student_cannot_read_change_run_or_transcribe(client):
         result = client.request(method, path + suffix, headers=sam, json=body)
         assert result.status_code == 404
     assert client.get(path, headers=alex).json()["revision"] == 0
+
+
+def test_sample_runs_dispatch_the_saved_checkpoint_to_the_requested_language(tmp_path):
+    calls = []
+
+    class LanguageRunner(FixtureRunner):
+        def run(self, code, language="python3"):
+            calls.append((code, language))
+            return super().run(code)
+
+    store = Store(f"sqlite:///{tmp_path / 'languages.db'}")
+    with TestClient(create_app(store, Auth(demo=True), LanguageRunner())) as client:
+        owner = login(client)
+        row = client.post("/api/attempts", headers=owner).json()
+        path = "/api/attempts/" + row["id"]
+        saved = client.put(path, headers=owner, json={"revision": 0, "code": "saved code", "transcript": ""})
+        assert saved.status_code == 200
+        for language in ("c", "cpp", "java", "rust"):
+            assert (
+                client.post(
+                    path + "/runs", headers=owner, json={"revision": 1, "language": language}
+                ).status_code
+                == 200
+            )
+        assert (
+            client.post(
+                path + "/runs", headers=owner, json={"revision": 1, "language": "unknown"}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(path + "/runs", headers=owner, json={"revision": 0, "language": "c"}).status_code
+            == 409
+        )
+    assert calls == [("saved code", language) for language in ("c", "cpp", "java", "rust")]
 
 
 def test_only_one_concurrent_save_wins(client):
