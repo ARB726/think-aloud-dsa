@@ -29,7 +29,15 @@ class RunOutput(BaseModel):
 
 
 class DockerRunner:
-    def run(self, code):
+    images = {
+        "python3": "think-aloud-runner:1",
+        "javascript": "think-aloud-runner-javascript:1",
+    }
+
+    def run(self, code, language="python3"):
+        image = self.images.get(language)
+        if image is None:
+            raise RunnerUnavailable("No isolated runner is available for this language")
         name = f"think-aloud-{uuid.uuid4().hex}"
         command = [
             "docker",
@@ -54,7 +62,7 @@ class DockerRunner:
             "fsize=16384:16384",
             "--tmpfs",
             "/tmp:rw,noexec,nosuid,size=1m",
-            "think-aloud-runner:1",
+            image,
         ]
         process = None
         try:
