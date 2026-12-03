@@ -65,7 +65,7 @@ fn main() {
         return (
             "solution.rs",
             code + main,
-            ["rustc", "--edition=2024", "solution.rs", "-o", "solution"],
+            ["rustc", "--edition=2024", "-C", "strip=symbols", "solution.rs", "-o", "solution"],
             ["./solution"],
         )
     cases = "".join(f"case {i}: result = {call}; break;\n" for i, call in enumerate(calls))
