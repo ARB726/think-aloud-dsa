@@ -5,6 +5,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from server.bootstrap import bootstrap
+from server.interview_store import InterviewStore
 from server.problem import PROBLEM
 from server.store import Store
 
@@ -37,6 +38,9 @@ def test_postgres_ownership_and_revision():
     assert store.get(sam, row["id"]) is None
     assert store.save(alex, row["id"], 0, "# draft", "explanation")
     assert not store.save(alex, row["id"], 0, "# stale", "")
+    interviews = InterviewStore(store.engine)
+    assert interviews.start(alex, row["id"], 10, 20)
+    assert interviews.start(alex, row["id"], 10, 20) is None
     with engine.begin() as tx:
         tx.exec_driver_sql("SET LOCAL ROLE authenticated")
         tx.execute(text("SELECT set_config('request.jwt.claim.sub', :owner, true)"), {"owner": sam})
@@ -53,6 +57,9 @@ def test_postgres_ownership_and_revision():
         ).scalar()
         assert not tx.execute(
             text("SELECT has_table_privilege('authenticated', 'public.draft_events', 'SELECT')")
+        ).scalar()
+        assert not tx.execute(
+            text("SELECT has_table_privilege('authenticated', 'public.live_interviews', 'SELECT')")
         ).scalar()
     store.engine.dispose()
     engine.dispose()

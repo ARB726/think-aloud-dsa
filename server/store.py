@@ -2,7 +2,19 @@ import json
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine, select, update
+from sqlalchemy import (
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    create_engine,
+    select,
+    update,
+)
 
 metadata = MetaData()
 attempts = Table(
@@ -31,6 +43,27 @@ events = Table(
     Column("kind", String, nullable=False),
     Column("elapsed_ms", Integer, nullable=False),
     Column("payload", Text, nullable=False),
+)
+interviews = Table(
+    "live_interviews",
+    metadata,
+    Column("id", String, primary_key=True),
+    Column("attempt_id", ForeignKey("attempts.id", ondelete="CASCADE"), nullable=False, index=True),
+    Column("owner_id", String, nullable=False),
+    Column("status", String, nullable=False),
+    Column("started_at", Integer, nullable=False),
+    Column("expires_at", Integer, nullable=False),
+    Column("finish_claim_id", String),
+    Column("snapshot", Text),
+    Column("scorecard", Text),
+)
+active_interviews = interviews.c.status == "active"
+Index(
+    "uq_live_interviews_active_owner",
+    interviews.c.owner_id,
+    unique=True,
+    sqlite_where=active_interviews,
+    postgresql_where=active_interviews,
 )
 
 
