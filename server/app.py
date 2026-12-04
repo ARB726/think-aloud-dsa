@@ -42,6 +42,7 @@ class InterviewTurn(BaseModel):
 
 
 class InterviewFinish(Checkpoint):
+    language: str = Field(default="python3", max_length=32)
     turns: list[InterviewTurn] = Field(max_length=80)
 
 
