@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function prepare(page: Page, deny = false) {
+async function prepare(
+  page: Page,
+  scenario: "normal" | "deny-microphone" | "drop-on-finish" = "normal",
+) {
   await page.route("**/api/config", (route) =>
     route.fulfill({
       json: { demo: true, transcription: false, live_interview: true },
@@ -20,7 +23,7 @@ async function prepare(page: Page, deny = false) {
   await page.route("**/api/attempts/*/interviews/live-fixture", (route) =>
     route.fulfill({ status: 204 }),
   );
-  await page.addInitScript((denyMicrophone) => {
+  await page.addInitScript((scenario) => {
     const fixture = {
       stopped: 0,
       closed: 0,
@@ -31,7 +34,8 @@ async function prepare(page: Page, deny = false) {
     Object.assign(window, { interviewFixture: fixture });
     Object.defineProperty(navigator.mediaDevices, "getUserMedia", {
       value: async () => {
-        if (denyMicrophone) throw new DOMException("Denied", "NotAllowedError");
+        if (scenario === "deny-microphone")
+          throw new DOMException("Denied", "NotAllowedError");
         return {
           getTracks: () => [
             {
@@ -122,6 +126,10 @@ async function prepare(page: Page, deny = false) {
           });
         }
         if (data.realtimeInput?.audioStreamEnd) {
+          if (scenario === "drop-on-finish") {
+            this.readyState = 3;
+            throw new DOMException("Disconnected", "InvalidStateError");
+          }
           setTimeout(() =>
             this.receive({
               serverContent: {
@@ -142,7 +150,7 @@ async function prepare(page: Page, deny = false) {
       AudioWorkletNode: MockWorklet,
       WebSocket: MockSocket,
     });
-  }, deny);
+  }, scenario);
   await page.goto("/");
   await page.getByLabel("Email", { exact: true }).fill("alex@example.test");
   await page.getByLabel("Password", { exact: true }).fill("practice-local");
@@ -219,12 +227,42 @@ test("live controls play two spoken questions, capture final captions, and show 
 });
 
 test("microphone denial leaves typed practice available", async ({ page }) => {
-  await prepare(page, true);
+  await prepare(page, "deny-microphone");
   await page.getByRole("button", { name: "Start live interview" }).click();
   await expect(
     page.getByText("Microphone permission was denied.", { exact: false }),
   ).toBeVisible();
   await expect(page.getByLabel("Editable transcript")).toBeEditable();
+});
+
+test("a connection lost while ending still scores the captured captions", async ({
+  page,
+}) => {
+  await prepare(page, "drop-on-finish");
+  await page.route(
+    "**/api/attempts/*/interviews/live-fixture/finish",
+    (route) => {
+      expect(route.request().postDataJSON().turns).toContainEqual({
+        speaker: "learner",
+        text: "Use two pointers.",
+      });
+      return route.fulfill({
+        json: { revision: 1, total: 85, sample: null, rubric: null },
+      });
+    },
+  );
+  await page.getByRole("button", { name: "Start live interview" }).click();
+  await expect(page.getByText("Why is it linear?")).toBeVisible();
+  await page
+    .getByRole("button", { name: "End interview and get score" })
+    .click();
+  await expect(page.getByText("Overall score 85 out of 100")).toBeVisible();
+  const closed = await page.evaluate(
+    () =>
+      (window as unknown as { interviewFixture: { closed: number } })
+        .interviewFixture.closed,
+  );
+  expect(closed).toBe(1);
 });
 
 test("a dropped live connection releases the microphone and retains captions", async ({
