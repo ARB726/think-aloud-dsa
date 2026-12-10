@@ -166,7 +166,11 @@ export function LiveInterview({
   }
 
   function interrupt(resources: SessionResources, note: string) {
-    if (active.current !== resources || resources.stopping) return;
+    if (active.current !== resources) return;
+    if (resources.stopping) {
+      resources.stopping();
+      return;
+    }
     active.current = null;
     stopAudio(resources);
     onVoiceUse(false);
@@ -371,16 +375,22 @@ export function LiveInterview({
     const resources = active.current;
     if (resources) {
       resources.stream?.getTracks().forEach((track) => track.stop());
-      if (resources.socket?.readyState === WebSocket.OPEN) {
+      const socket = resources.socket;
+      if (socket?.readyState === WebSocket.OPEN) {
         await new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, 1500);
           resources.stopping = () => {
             clearTimeout(timer);
             resolve();
           };
-          resources.socket?.send(
-            JSON.stringify({ realtimeInput: { audioStreamEnd: true } }),
-          );
+          try {
+            socket.send(
+              JSON.stringify({ realtimeInput: { audioStreamEnd: true } }),
+            );
+          } catch {
+            // The final audio marker is best effort. Score the captured turns.
+            resources.stopping();
+          }
         });
       }
       if (active.current === resources) {
