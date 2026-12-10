@@ -484,6 +484,11 @@ export default function InterviewStudio() {
             persist={persist}
             onVoiceUse={setLiveVoice}
           />
+        ) : attempt ? (
+          <p role="status">
+            Live AI voice is unavailable. You can still type your explanation
+            below.
+          </p>
         ) : null
       }
       onEmail={setEmail}
