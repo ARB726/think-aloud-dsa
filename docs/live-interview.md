@@ -1,5 +1,7 @@
 # Live interview setup and verification
 
+Create a key in [Google AI Studio](https://aistudio.google.com/apikey) and save it as `GEMINI_API_KEY` in the server's secret configuration. Use the same Google project when checking which models the key can access.
+
 Set `GEMINI_API_KEY`, `GEMINI_LIVE_MODEL`, and `GEMINI_SCORE_MODEL` in the FastAPI server environment, then restart the server. Keep the key out of the browser build and source control. Choose a Gemini Live model that supports bidirectional audio, transcription, and ephemeral tokens, and a scoring model that supports structured JSON output. Confirm both models are available with your Gemini credentials.
 
 Live voice is available to signed-in learners on their own drafts when the server has all three settings. Use HTTPS for a deployed studio so the browser can request microphone permission. The browser sends live audio directly to Gemini using a short-lived token. The app stores transcript and scorecard evidence without storing raw audio.
