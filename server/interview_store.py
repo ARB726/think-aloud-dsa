@@ -4,7 +4,7 @@ import uuid
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
-from server.store import attempts, interviews
+from server.store import attempts, interviews, scoring_jobs
 
 FINISH_GRACE_SECONDS = 60
 
@@ -67,7 +67,7 @@ class InterviewStore:
                 .values(status="cancelled")
             )
 
-    def claim(self, owner, attempt, identity, language, turns, now):
+    def claim(self, owner, attempt, identity, language, turns, now, *, durable=False):
         claim_id = str(uuid.uuid4())
         snapshot = json.dumps(
             {
@@ -83,6 +83,7 @@ class InterviewStore:
                 attempts.c.id == attempt["id"],
                 attempts.c.owner_id == owner,
                 attempts.c.revision == attempt["revision"],
+                attempts.c.status == "draft",
             )
             .exists()
         )
@@ -104,6 +105,11 @@ class InterviewStore:
                     snapshot=snapshot,
                 )
             )
+            if durable:
+                if claimed.rowcount != 1:
+                    return None
+                tx.execute(scoring_jobs.insert().values(interview_id=identity, available_at=now))
+                return claim_id, json.loads(snapshot)
             if claimed.rowcount != 1:
                 # If a worker was interrupted, take over the original frozen snapshot after its lease.
                 claimed = tx.execute(
