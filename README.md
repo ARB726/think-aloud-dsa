@@ -31,6 +31,8 @@ Without Docker, the editor, drafts, recording, and typed explanations work; **Ru
 
 A reference solution for the demo is in [docs/pr1-review.md](docs/pr1-review.md). Cloudflare hosting and the AWS host configuration are described in [docs/deployment.md](docs/deployment.md). Deployment remains pending account configuration.
 
+For the PostgreSQL scoring queue, separate worker startup, and restart recovery behavior, see [docs/durable-scoring.md](docs/durable-scoring.md).
+
 ## Checks
 
 ```powershell

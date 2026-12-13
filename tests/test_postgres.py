@@ -3,13 +3,19 @@ import os
 import uuid
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
+from server.app import create_app
+from server.auth import Auth
 from server.bootstrap import bootstrap
 from server.interview_store import InterviewStore
 from server.problem import PROBLEM
 from server.scoring_queue import LEASE_SECONDS, ScoringQueue
+from server.scoring_worker import process_one
 from server.store import Store, scoring_jobs
+from tests.conftest import login
+from tests.test_live_interview import Provider, Runner, start
 
 pytestmark = [
     pytest.mark.postgres,
@@ -95,6 +101,40 @@ def test_postgres_ownership_and_revision(postgres):
                 text("SELECT has_table_privilege(:role, 'public.interview_scoring_jobs', 'SELECT')"),
                 {"role": role},
             ).scalar()
+    store.engine.dispose()
+
+
+def test_postgres_finish_route_recovers_without_client_retry(postgres):
+    url, engine = postgres
+    store = Store(url)
+    runner, provider = Runner(), Provider()
+    with TestClient(create_app(store, Auth(demo=True), runner, provider)) as client:
+        owner = login(client)
+        stranger = login(client, "sam@example.test")
+        row = client.post("/api/attempts", headers=owner).json()
+        path = start(client, owner, f"/api/attempts/{row['id']}/interviews")
+        job = scoring_jobs.select().where(scoring_jobs.c.interview_id == path.split("/")[-1])
+        payload = {"revision": 0, "turns": [{"speaker": "learner", "text": "each pointer advances"}]}
+        assert client.post(path + "/finish", headers=stranger, json=payload).status_code == 404
+        assert client.post(path + "/finish", headers=owner, json=payload | {"revision": 1}).status_code == 409
+        with engine.connect() as tx:
+            assert tx.execute(job).first() is None
+        for _ in range(2):
+            assert client.post(path + "/finish", headers=owner, json=payload).status_code == 202
+        assert not runner.calls
+        assert client.get(path, headers=owner).json() == {"status": "finishing", "scorecard": None}
+        with engine.connect() as tx:
+            now = tx.execute(job).mappings().one()["available_at"]
+        queue = ScoringQueue(store.engine)
+        stale = queue.claim(now)
+        assert store.save(row["owner_id"], row["id"], 0, "later edit", "")
+        assert process_one(queue, runner, provider, lambda: now + LEASE_SECONDS)
+        assert not queue.publish(stale, now + LEASE_SECONDS, {})
+        assert runner.calls == [(row["code"], "python3")]
+        response = client.get(path, headers=owner).json()
+        assert response["status"] == "complete" and response["scorecard"]["total"] == 100
+        assert client.post(path + "/finish", headers=owner, json=payload).json() == response["scorecard"]
+        assert client.get(path, headers=stranger).status_code == 404
     store.engine.dispose()
 
 
