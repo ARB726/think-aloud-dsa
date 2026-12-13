@@ -11,6 +11,8 @@ from server.interview_store import InterviewStore
 from server.interviewer import GeminiInterviewer, InterviewProviderUnavailable
 from server.problem import PROBLEM
 from server.runner import RunnerUnavailable
+from server.scoring_queue import ScoringQueue
+from server.scoring_worker import process_one
 from server.store import Store, scoring_jobs
 from tests.conftest import login
 
@@ -45,6 +47,33 @@ class Runner:
         if self.fail:
             raise RunnerUnavailable
         return {"error": None, "results": [{"passed": True} for _ in PROBLEM["samples"]]}
+
+
+@pytest.mark.parametrize("recover", [True, False])
+def test_worker_checkpoints_sample_until_rubric_recovers_or_exhausts(tmp_path, recover):
+    store = Store(f"sqlite:///{tmp_path / 'jobs.db'}")
+    sessions = InterviewStore(store.engine)
+    row = store.create("owner", PROBLEM)
+    identity = sessions.start("owner", row["id"], 10, 40)
+    turns = [{"ordinal": 1, "speaker": "learner", "text": "each pointer advances"}]
+    assert sessions.claim("owner", row, identity, "python3", turns, 10, durable=True)
+    runner, provider = Runner(), Provider()
+    provider.fail.add("models/gemini-score:generateContent")
+    queue = ScoringQueue(store.engine)
+    assert process_one(queue, runner, provider, lambda: 10)
+    assert sessions.get("owner", row["id"], identity)["status"] == "finishing"
+    assert not process_one(queue, runner, provider, lambda: 11)
+    if recover:
+        provider.fail.clear()
+    # A fresh worker sees the previously committed sample.
+    assert process_one(ScoringQueue(store.engine), runner, provider, lambda: 12)
+    if not recover:
+        assert process_one(queue, runner, provider, lambda: 16)
+    card = json.loads(sessions.get("owner", row["id"], identity)["scorecard"])
+    assert len(runner.calls) == 1
+    assert card["sample"]["passed"] == len(PROBLEM["samples"])
+    assert card["total"] == (100 if recover else None)
+    assert not process_one(queue, runner, provider, lambda: 500)
 
 
 def test_queue_insert_failure_rolls_back_finish(tmp_path):

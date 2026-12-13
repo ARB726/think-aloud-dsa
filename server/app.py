@@ -17,6 +17,7 @@ from server.interview_store import FINISH_GRACE_SECONDS, InterviewStore
 from server.interviewer import LIVE_SECONDS, GeminiInterviewer, InterviewProviderUnavailable
 from server.problem import PROBLEM
 from server.runner import DockerRunner, RunnerUnavailable
+from server.scoring import assess_sample, build_scorecard
 from server.store import Store
 
 
@@ -189,7 +190,8 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         if session["status"] == "active" and (row["revision"] != body.revision or row["status"] != "draft"):
             raise HTTPException(409, "Save the latest draft before ending the interview")
         turns = [dict(turn.model_dump(), ordinal=i) for i, turn in enumerate(body.turns, 1)]
-        claim = interviews.claim(user, row, identity, body.language, turns, int(time()))
+        durable = store.engine.dialect.name == "postgresql"
+        claim = interviews.claim(user, row, identity, body.language, turns, int(time()), durable=durable)
         if claim is None:
             session = interviews.get(user, attempt_id, identity)
             if session["scorecard"] is not None:
@@ -203,7 +205,8 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
                 raise HTTPException(410, "This live interview has ended")
             raise HTTPException(409, "Save the latest draft before ending the interview")
         claim_id, snapshot = claim
-        background.add_task(produce_scorecard, identity, claim_id, snapshot)
+        if not durable:
+            background.add_task(produce_scorecard, identity, claim_id, snapshot)
         response.status_code = 202
         return {"status": "finishing"}
 
@@ -211,35 +214,14 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         sample = None
         if slots.acquire(blocking=False):
             try:
-                result = run_code(snapshot["code"], snapshot["language"])
-                if result["error"] is None and len(result["results"]) == len(PROBLEM["samples"]):
-                    sample = {
-                        "passed": sum(item["passed"] for item in result["results"]),
-                        "total": len(PROBLEM["samples"]),
-                    }
+                sample = assess_sample(runner, snapshot)
             except RunnerUnavailable:
                 pass
             finally:
                 slots.release()
         rubric = interviewer.assess(PROBLEM, snapshot) if interviewer.ready else None
-        weights = {"reasoning": 30, "edge_cases": 15, "complexity": 15}
-        total = None
-        if sample is not None and rubric is not None and all(entry["score"] is not None for entry in rubric):
-            total = round(
-                sample["passed"] / sample["total"] * 40
-                + sum(weights[entry["category"]] * entry["score"] / 5 for entry in rubric)
-            )
-        scorecard = {
-            "revision": snapshot["revision"],
-            "language": snapshot["language"],
-            "sample": sample,
-            "rubric": rubric,
-            "total": total,
-        }
+        scorecard = build_scorecard(snapshot, sample, rubric)
         interviews.complete(identity, claim_id, scorecard)
-
-    def run_code(code, language):
-        return runner.run(code) if language == "python3" else runner.run(code, language)
 
     @app.post("/api/attempts/{attempt_id}/runs")
     def run(attempt_id: str, checkpoint: Checkpoint, user=Depends(owner)):
