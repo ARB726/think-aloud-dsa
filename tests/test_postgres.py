@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 
@@ -7,7 +8,8 @@ from sqlalchemy import create_engine, text
 from server.bootstrap import bootstrap
 from server.interview_store import InterviewStore
 from server.problem import PROBLEM
-from server.store import Store
+from server.scoring_queue import LEASE_SECONDS, ScoringQueue
+from server.store import Store, scoring_jobs
 
 pytestmark = [
     pytest.mark.postgres,
@@ -17,7 +19,8 @@ pytestmark = [
 ]
 
 
-def test_postgres_ownership_and_revision():
+@pytest.fixture
+def postgres():
     url = os.environ["TEST_DATABASE_URL"]
     engine = create_engine(url)
     with engine.begin() as tx:
@@ -32,6 +35,12 @@ def test_postgres_ownership_and_revision():
         )
         tx.exec_driver_sql("GRANT USAGE ON SCHEMA auth TO authenticated")
     bootstrap(url)
+    yield url, engine
+    engine.dispose()
+
+
+def test_postgres_ownership_and_revision(postgres):
+    url, engine = postgres
     store = Store(url)
     alex, sam = str(uuid.uuid4()), str(uuid.uuid4())
     row = store.create(alex, PROBLEM)
@@ -39,8 +48,28 @@ def test_postgres_ownership_and_revision():
     assert store.save(alex, row["id"], 0, "# draft", "explanation")
     assert not store.save(alex, row["id"], 0, "# stale", "")
     interviews = InterviewStore(store.engine)
-    assert interviews.start(alex, row["id"], 10, 20)
+    identity = interviews.start(alex, row["id"], 10, 20)
+    assert identity
     assert interviews.start(alex, row["id"], 10, 20) is None
+    assert interviews.claim(alex, row, identity, "python3", [], 10, durable=True) is None
+    latest = store.get(alex, row["id"])
+    assert interviews.claim(alex, latest, identity, "python3", [], 10, durable=True)
+    assert interviews.claim(alex, latest, identity, "python3", [], 11, durable=True) is None
+    queue = ScoringQueue(store.engine)
+    with engine.begin() as competing:
+        competing.execute(
+            scoring_jobs.select().where(scoring_jobs.c.interview_id == identity).with_for_update()
+        )
+        assert queue.claim(10) is None
+    first = queue.claim(10)
+    assert first["snapshot"]["code"] == latest["code"]
+    assert queue.checkpoint(first, 11, "sample_result", {"passed": 2, "total": 2})
+    second = queue.claim(10 + LEASE_SECONDS)
+    assert json.loads(second["sample_result"]) == {"passed": 2, "total": 2}
+    assert not queue.checkpoint(first, 11 + LEASE_SECONDS, "rubric_result", [])
+    assert not queue.publish(first, 11 + LEASE_SECONDS, {})
+    assert queue.publish(second, 11 + LEASE_SECONDS, {"revision": 1})
+    assert not queue.publish(second, 11 + LEASE_SECONDS, {})
     with engine.begin() as tx:
         tx.exec_driver_sql("SET LOCAL ROLE authenticated")
         tx.execute(text("SELECT set_config('request.jwt.claim.sub', :owner, true)"), {"owner": sam})
@@ -61,5 +90,30 @@ def test_postgres_ownership_and_revision():
         assert not tx.execute(
             text("SELECT has_table_privilege('authenticated', 'public.live_interviews', 'SELECT')")
         ).scalar()
+        for role in ("anon", "authenticated"):
+            assert not tx.execute(
+                text("SELECT has_table_privilege(:role, 'public.interview_scoring_jobs', 'SELECT')"),
+                {"role": role},
+            ).scalar()
     store.engine.dispose()
-    engine.dispose()
+
+
+def test_bootstrap_adopts_legacy_snapshot_once(postgres):
+    url, engine = postgres
+    store = Store(url)
+    owner = str(uuid.uuid4())
+    row = store.create(owner, PROBLEM)
+    sessions = InterviewStore(engine)
+    identity = sessions.start(owner, row["id"], 100, 130)
+    old_claim, frozen = sessions.claim(owner, row, identity, "python3", [], 110)
+    queue = ScoringQueue(engine)
+    assert queue.claim(110) is None
+    bootstrap(url)
+    bootstrap(url)
+    assert queue.claim(110) is None
+    job = queue.claim(110 + LEASE_SECONDS)
+    assert job["interview_id"] == identity and job["snapshot"] == frozen
+    assert queue.publish(job, 111 + LEASE_SECONDS, {"revision": 0})
+    assert not sessions.complete(identity, old_claim, {})
+    assert queue.claim(111 + LEASE_SECONDS) is None
+    store.engine.dispose()

@@ -57,6 +57,16 @@ interviews = Table(
     Column("snapshot", Text),
     Column("scorecard", Text),
 )
+scoring_jobs = Table(
+    "interview_scoring_jobs",
+    metadata,
+    Column("interview_id", ForeignKey("live_interviews.id", ondelete="CASCADE"), primary_key=True),
+    Column("available_at", Integer, nullable=False, index=True),
+    Column("claim_id", String),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("sample_result", Text),
+    Column("rubric_result", Text),
+)
 active_interviews = interviews.c.status == "active"
 Index(
     "uq_live_interviews_active_owner",

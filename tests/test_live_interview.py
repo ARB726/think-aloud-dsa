@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from server.app import create_app
 from server.auth import Auth
@@ -10,7 +11,7 @@ from server.interview_store import InterviewStore
 from server.interviewer import GeminiInterviewer, InterviewProviderUnavailable
 from server.problem import PROBLEM
 from server.runner import RunnerUnavailable
-from server.store import Store
+from server.store import Store, scoring_jobs
 from tests.conftest import login
 
 
@@ -44,6 +45,25 @@ class Runner:
         if self.fail:
             raise RunnerUnavailable
         return {"error": None, "results": [{"passed": True} for _ in PROBLEM["samples"]]}
+
+
+def test_queue_insert_failure_rolls_back_finish(tmp_path):
+    store = Store(f"sqlite:///{tmp_path / 'rollback.db'}")
+    sessions = InterviewStore(store.engine)
+    row = store.create("owner", PROBLEM)
+    identity = sessions.start("owner", row["id"], 10, 40)
+
+    @event.listens_for(store.engine, "before_cursor_execute")
+    def fail_enqueue(conn, cursor, statement, parameters, context, executemany):
+        if statement.startswith("INSERT INTO interview_scoring_jobs"):
+            raise RuntimeError("simulated queue insert failure")
+
+    with pytest.raises(RuntimeError, match="simulated queue insert failure"):
+        sessions.claim("owner", row, identity, "python3", [], 10, durable=True)
+    session = sessions.get("owner", row["id"], identity)
+    assert session["status"] == "active" and session["snapshot"] is None
+    with store.engine.connect() as tx:
+        assert tx.execute(scoring_jobs.select()).first() is None
 
 
 @pytest.fixture
