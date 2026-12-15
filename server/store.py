@@ -85,10 +85,10 @@ class Store:
         if "sqlite" in url:
             metadata.create_all(self.engine)
 
-    def create(self, owner, problem):
+    def create(self, owner, problem, *, attempt_id=None, code=None, transcript=""):
         now = datetime.now(timezone.utc).isoformat()
         row = dict(
-            id=str(uuid.uuid4()),
+            id=attempt_id or str(uuid.uuid4()),
             owner_id=owner,
             problem_id=problem["id"],
             problem_version=problem["version"],
@@ -96,8 +96,8 @@ class Store:
             topic_ids=json.dumps(problem["topic_ids"]),
             status="draft",
             revision=0,
-            code=problem["starter"],
-            transcript="",
+            code=problem["starter"] if code is None else code,
+            transcript=transcript,
             created_at=now,
             updated_at=now,
         )

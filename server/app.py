@@ -5,12 +5,14 @@ from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
 from time import time
 from typing import Literal
+from uuid import UUID
 
 import httpx
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy.exc import IntegrityError
 
 from server.auth import Auth
 from server.interview_store import FINISH_GRACE_SECONDS, InterviewStore
@@ -27,10 +29,17 @@ class Credentials(BaseModel):
     refresh_token: str | None = Field(default=None, max_length=4096)
 
 
-class Draft(BaseModel):
-    revision: int = Field(ge=0)
+class DraftText(BaseModel):
     code: str = Field(max_length=30000)
     transcript: str = Field(max_length=60000)
+
+
+class Draft(DraftText):
+    revision: int = Field(ge=0)
+
+
+class GuestDraft(DraftText):
+    id: UUID
 
 
 class Checkpoint(BaseModel):
@@ -106,13 +115,28 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
     def problem(user=Depends(owner)):
         return PROBLEM
 
+    @app.get("/api/practice-preview")
+    def practice_preview():
+        return {key: PROBLEM[key] for key in ("title", "description", "starter")}
+
     @app.get("/api/attempts")
     def list_attempts(user=Depends(owner)):
         return store.list(user)
 
     @app.post("/api/attempts", status_code=201)
-    def create(user=Depends(owner)):
-        return store.create(user, PROBLEM)
+    def create(draft: GuestDraft | None = None, user=Depends(owner)):
+        if draft is None:
+            return store.create(user, PROBLEM)
+        attempt_id = str(draft.id)
+        try:
+            return store.create(
+                user, PROBLEM, attempt_id=attempt_id, code=draft.code, transcript=draft.transcript
+            )
+        except IntegrityError:
+            existing = store.get(user, attempt_id)
+            if existing is None:
+                raise HTTPException(409, "Could not import this practice draft") from None
+            return existing
 
     @app.get("/api/attempts/{attempt_id}")
     def get(attempt_id: str, user=Depends(owner)):
