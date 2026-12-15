@@ -54,6 +54,23 @@ class InterviewStore:
                 .one_or_none()
             )
 
+    def latest_score(self, owner, attempt_id):
+        with self.engine.connect() as tx:
+            return (
+                tx.execute(
+                    select(interviews.c.status, interviews.c.scorecard)
+                    .where(
+                        interviews.c.owner_id == owner,
+                        interviews.c.attempt_id == attempt_id,
+                        interviews.c.status.in_(("finishing", "complete")),
+                    )
+                    .order_by(interviews.c.started_at.desc(), interviews.c.id.desc())
+                    .limit(1)
+                )
+                .mappings()
+                .one_or_none()
+            )
+
     def cancel(self, owner, attempt_id, identity):
         with self.engine.begin() as tx:
             tx.execute(
