@@ -10,6 +10,24 @@ async function signIn(page: Page, email = "alex@example.test") {
   await expect(page.getByLabel("Python code")).toBeVisible();
 }
 
+test("landing preview tilts under the pointer and respects reduced motion", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 960 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const preview = page.getByLabel("Example interview workspace");
+  const particles = page.locator(".story-particles");
+  await expect(preview).toBeVisible();
+  await expect(particles).toHaveCSS("animation-name", "drift-particles");
+  await preview.hover({ position: { x: 30, y: 30 } });
+  await expect(preview).toHaveCSS("transform", /^matrix3d/);
+  await page.screenshot({ path: "test-results/landing-effects.png" });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(preview).toHaveCSS("transform", "none");
+  await expect(particles).toHaveCSS("animation-name", "none");
+});
+
 test("draft survives refresh, sample fixture is revision-bound, denied mic permits typing", async ({
   page,
 }) => {
@@ -150,6 +168,22 @@ test("recording fixture appends transcription, preserves edits, and releases mic
       }
     }
     (window as any).MediaRecorder = FakeRecorder;
+    class FakeAudioContext {
+      async resume() {}
+      async close() {}
+      createAnalyser() {
+        return {
+          disconnect() {},
+          getByteTimeDomainData(samples: Uint8Array) {
+            samples.fill(160);
+          },
+        };
+      }
+      createMediaStreamSource() {
+        return { connect() {}, disconnect() {} };
+      }
+    }
+    Object.assign(window, { AudioContext: FakeAudioContext });
   });
   await page.route("**/api/attempts/*/transcribe", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 250));
@@ -163,7 +197,10 @@ test("recording fixture appends transcription, preserves edits, and releases mic
   await expect(
     page.getByRole("button", { name: "Stop recording" }),
   ).toBeVisible();
+  const meter = page.locator(".microphone-waveform i").first();
+  await expect(meter).toHaveAttribute("style", /scaleY\(1\)/);
   await page.getByRole("button", { name: "Stop recording" }).click();
+  await expect(meter).not.toHaveAttribute("style", /scaleY/);
   await expect(page.getByLabel("Editable transcript")).toHaveValue(
     "My typed introduction.\nMove the left boundary until valid.",
   );

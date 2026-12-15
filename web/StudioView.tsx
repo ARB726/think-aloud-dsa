@@ -1,5 +1,14 @@
 "use client";
 
+import {
+  Particles,
+  ParticlesEffect,
+} from "@animate-ui/react/primitives/effects/particles";
+
+import { SlidingNumber } from "@animate-ui/react/primitives/texts/sliding-number";
+
+import { MicrophoneWaveform } from "./MicrophoneWaveform";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import { Brand, Icon, type IconName } from "./Icon";
@@ -25,6 +34,7 @@ type Props = {
   transcribing: boolean;
   liveVoice: boolean;
   liveInterview: React.ReactNode;
+  clipStream: MediaStream | null;
   conflict: boolean;
   onEmail: (value: string) => void;
   onPassword: (value: string) => void;
@@ -571,7 +581,14 @@ export function StudioView(props: Props) {
                 </div>
                 {run ? (
                   <>
-                    <div
+                    <Particles
+                      animate={
+                        currentRun &&
+                        !busy &&
+                        passed === problem.samples.length &&
+                        !run.error
+                      }
+                      inView
                       className={`run-summary ${passed === problem.samples.length && !run.error ? "all-pass" : ""}`}
                     >
                       <Icon
@@ -584,7 +601,14 @@ export function StudioView(props: Props) {
                       <strong>
                         {passed} / {problem.samples.length} samples passed
                       </strong>
-                    </div>
+                      <ParticlesEffect
+                        className="sample-particle"
+                        side="right"
+                        radius={36}
+                        count={9}
+                        aria-hidden="true"
+                      />
+                    </Particles>
                     <div className="test-chips">
                       {run.results.map((result, i) => (
                         <span
@@ -649,23 +673,16 @@ export function StudioView(props: Props) {
                     <span className="mic-symbol">
                       <Icon name="mic" />
                     </span>
-                    <div
-                      className={`waveform ${recording ? "active" : ""}`}
-                      aria-hidden="true"
-                    >
-                      {[12, 22, 15, 30, 19, 36, 24, 14, 27, 18, 32, 13].map(
-                        (height, i) => (
-                          <i
-                            key={i}
-                            style={{ height, animationDelay: `${i * 80}ms` }}
-                          />
-                        ),
-                      )}
-                    </div>
+                    <MicrophoneWaveform stream={props.clipStream} />
                     <span className="clip-length">
-                      {recording
-                        ? `0:${String(seconds).padStart(2, "0")}`
-                        : "60s"}
+                      {recording ? (
+                        <span className="clip-timer" aria-hidden="true">
+                          0:
+                          <SlidingNumber number={seconds} padStart />
+                        </span>
+                      ) : (
+                        "60s"
+                      )}
                       <small>{recording ? "recording" : "per clip"}</small>
                     </span>
                   </div>

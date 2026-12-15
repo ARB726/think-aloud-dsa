@@ -470,6 +470,7 @@ export default function InterviewStudio() {
         recording,
         transcribing,
       }}
+      clipStream={recording ? stream.current : null}
       conflict={conflicted.current}
       liveVoice={liveVoice}
       liveInterview={
