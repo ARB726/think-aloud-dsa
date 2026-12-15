@@ -1,3 +1,4 @@
+import { Tilt, TiltContent } from "@animate-ui/react/primitives/effects/tilt";
 import type React from "react";
 import { Brand, Icon } from "./Icon";
 
@@ -29,86 +30,56 @@ export function LoginScreen({
   return (
     <main className="login-shell">
       <section className="login-story" aria-label="About your practice studio">
+        <div className="story-particles" aria-hidden="true" />
         <Brand />
         <div className="login-story-content">
-          <span className="story-kicker">
-            <span />A LITTLE PRACTICE, A LOT MORE CLARITY
-          </span>
           <h1>
-            Your next
-            <br />
-            breakthrough
-            <br />
-            starts <em>out loud.</em>
+            Practice coding interviews <span>out loud.</span>
           </h1>
           <p>
-            A space to untangle a problem, try an idea, and find the words
-            behind your code.
+            Solve a problem, run your code, and explain your reasoning by voice
+            or in writing.
           </p>
-          <div
-            className="story-preview"
-            aria-label="Example interview workspace"
-          >
-            <div className="preview-top">
-              <span className="preview-dots">
-                <i />
-                <i />
-                <i />
-              </span>
-              <span>quiet_window.py</span>
-              <Icon name="code" />
-            </div>
-            <div className="preview-code">
-              <span className="syntax-keyword">def</span>{" "}
-              <span className="syntax-function">quiet_window</span>(readings,
-              budget):
-              <br />
-              <span className="syntax-comment">
-                &nbsp;&nbsp;# First, let’s think this through.
-              </span>
-            </div>
-            <div className="preview-thought">
-              <span className="preview-avatar">You</span>
-              <p>“What stays true as my window grows?”</p>
-              <div className="preview-wave" aria-hidden="true">
-                {[10, 20, 13, 28, 18, 34, 12, 22, 15].map((h, i) => (
-                  <i key={i} style={{ height: h }} />
-                ))}
+          <Tilt className="story-preview-stage" maxTilt={4} perspective={850}>
+            <TiltContent
+              className="story-preview"
+              aria-label="Example interview workspace"
+            >
+              <div className="preview-top">
+                <span className="preview-dots">
+                  <i />
+                  <i />
+                  <i />
+                </span>
+                <span>quiet_window.py</span>
+                <Icon name="code" />
               </div>
-            </div>
-          </div>
-          <div className="story-principles">
-            <span>
-              <Icon name="book" />
-              Read with curiosity
-            </span>
-            <span>
-              <Icon name="code" />
-              Build with intention
-            </span>
-            <span>
-              <Icon name="mic" />
-              Explain your thinking
-            </span>
-          </div>
-        </div>
-        <div className="story-footer">
-          <Icon name="shield" />
-          <span>Your own pace. Your own voice. Your own progress.</span>
+              <div className="preview-code">
+                <span className="syntax-keyword">def</span>{" "}
+                <span className="syntax-function">quiet_window</span>(readings,
+                budget):
+                <br />
+                <span className="syntax-comment">
+                  &nbsp;&nbsp;# First, let’s think this through.
+                </span>
+              </div>
+              <div className="preview-thought">
+                <span className="preview-avatar">You</span>
+                <p>“What stays true as my window grows?”</p>
+                <div className="preview-wave" aria-hidden="true">
+                  {[10, 20, 13, 28, 18, 34, 12, 22, 15].map((h, i) => (
+                    <i key={i} style={{ height: h }} />
+                  ))}
+                </div>
+              </div>
+            </TiltContent>
+          </Tilt>
         </div>
       </section>
       <section className="login-side">
         <div className="login-card">
-          <div className="login-emblem" aria-hidden="true">
-            <Icon name="spark" />
-          </div>
-          <p className="eyebrow">WELCOME TO YOUR STUDIO</p>
-          <h2>
-            Room to think.
-            <br />
-            Space to grow.
-          </h2>
-          <p>Sign in to pick up where you left off.</p>
+          <h2>Sign in</h2>
+          <p>Pick up where you left off in your practice studio.</p>
           <form onSubmit={onLogin}>
             <label>
               Email
@@ -153,11 +124,8 @@ export function LoginScreen({
           )}
           {demo && (
             <aside className="demo">
-              <div className="demo-heading">
-                <span className="demo-label">LOCAL DEMO</span>
-                <strong>Take the studio for a spin.</strong>
-              </div>
-              <p>Choose a practice account, then sign in.</p>
+              <strong>Try a demo account</strong>
+              <p>Choose an account, then sign in.</p>
               <div className="demo-accounts">
                 <button type="button" onClick={() => selectDemo("alex")}>
                   <span className="avatar">A</span>Use Alex demo

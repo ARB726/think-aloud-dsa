@@ -1,5 +1,9 @@
 "use client";
 
+import { SlidingNumber } from "@animate-ui/react/primitives/texts/sliding-number";
+
+import { MicrophoneWaveform } from "./MicrophoneWaveform";
+
 import { useEffect, useRef, useState } from "react";
 import type { Attempt } from "./types";
 
@@ -493,34 +497,51 @@ export function LiveInterview({
         app saves interview text and scores. You can keep typing in the studio
         at any time.
       </p>
-      <p role="status">{message}</p>
-      {(phase === "idle" || phase === "done") && (
-        <button
-          type="button"
-          className="record"
-          disabled={blocked}
-          onClick={() => void start()}
-        >
-          Start live interview
-        </button>
-      )}
+      <p className="interview-status" role="status">
+        {message}
+      </p>
       {phase === "live" && (
-        <button type="button" aria-pressed={muted} onClick={toggleMute}>
-          {muted ? "Unmute microphone" : "Mute microphone"}
-        </button>
+        <div className="live-microphone">
+          <span>{muted ? "Microphone muted" : "Microphone live"}</span>
+          <MicrophoneWaveform
+            stream={muted ? null : active.current?.stream}
+            audio={active.current?.audio}
+          />
+        </div>
       )}
-      {canFinish && (
-        <button type="button" onClick={() => void finish()}>
-          {phase === "retry"
-            ? "Retry scorecard"
-            : "End interview and get score"}
-        </button>
-      )}
-      {(phase === "interrupted" || phase === "retry") && (
-        <button type="button" onClick={discard}>
-          Close without a score
-        </button>
-      )}
+      <div className="interview-actions">
+        {(phase === "idle" || phase === "done") && (
+          <button
+            type="button"
+            className="record"
+            disabled={blocked}
+            onClick={() => void start()}
+          >
+            Start live interview
+          </button>
+        )}
+        {phase === "live" && (
+          <button type="button" aria-pressed={muted} onClick={toggleMute}>
+            {muted ? "Unmute microphone" : "Mute microphone"}
+          </button>
+        )}
+        {canFinish && (
+          <button
+            className="primary"
+            type="button"
+            onClick={() => void finish()}
+          >
+            {phase === "retry"
+              ? "Retry scorecard"
+              : "End interview and get score"}
+          </button>
+        )}
+        {(phase === "interrupted" || phase === "retry") && (
+          <button type="button" onClick={discard}>
+            Close without a score
+          </button>
+        )}
+      </div>
       {turns.length > 0 && (
         <ol aria-label="Live interview captions">
           {turns.map((turn, index) => (
@@ -542,11 +563,19 @@ export function LiveInterview({
       {score && (
         <section aria-label="Interview scorecard">
           <h4>Scorecard for revision {score.revision}</h4>
-          <p>
-            {score.total === null
-              ? "Overall score unavailable"
-              : `Overall score ${score.total} out of 100`}
-          </p>
+          {score.total === null ? (
+            <p>Overall score unavailable</p>
+          ) : (
+            <p className="interview-score-total">
+              <span className="sr-only">
+                {`Overall score ${score.total} out of 100`}
+              </span>
+              <span aria-hidden="true">
+                Overall score{" "}
+                <SlidingNumber number={score.total} fromNumber={0} /> out of 100
+              </span>
+            </p>
+          )}
           <p>
             {score.sample
               ? `Correctness: ${score.sample.passed} of ${score.sample.total} samples passed`

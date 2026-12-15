@@ -56,8 +56,16 @@ async function prepare(
       async close() {
         this.state = "closed";
       }
+      createAnalyser() {
+        return {
+          disconnect() {},
+          getByteTimeDomainData(samples: Uint8Array) {
+            samples.fill(160);
+          },
+        };
+      }
       createMediaStreamSource() {
-        return { connect() {} };
+        return { connect() {}, disconnect() {} };
       }
       createBuffer() {
         return { getChannelData: () => new Float32Array(1), duration: 0.02 };
@@ -224,6 +232,22 @@ test("live controls play two spoken questions, capture final captions, and show 
   expect(resources.stopped).toBeGreaterThan(0);
   expect(resources.closed).toBe(1);
   expect(resources.played).toBe(2);
+});
+
+test("live microphone meter follows mute and reduced motion", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.getByRole("button", { name: "Start live interview" }).click();
+  const meter = page.locator(".live-microphone .microphone-waveform i").first();
+  await expect(meter).toHaveAttribute("style", /scaleY\(1\)/);
+  await page.getByRole("button", { name: "Mute microphone" }).click();
+  await expect(page.getByText("Microphone muted")).toBeVisible();
+  await expect(meter).not.toHaveAttribute("style", /scaleY/);
+  await page.getByRole("button", { name: "Unmute microphone" }).click();
+  await expect(meter).toHaveAttribute("style", /scaleY\(1\)/);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(meter).not.toHaveAttribute("style", /scaleY/);
 });
 
 test("microphone denial leaves typed practice available", async ({ page }) => {
