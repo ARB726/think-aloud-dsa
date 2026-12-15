@@ -4,7 +4,9 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { LiveInterview } from "./LiveInterview";
 import { StudioView } from "./StudioView";
-import type { Attempt, Problem, Run, Session } from "./types";
+import type { Attempt, GuestDraft, Problem, Run, Session } from "./types";
+
+const guestImportKey = "practice-preview-import";
 
 class ApiError extends Error {
   constructor(
@@ -31,6 +33,7 @@ export default function InterviewStudio() {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const current = useRef<Attempt | null>(null);
+  const guestImport = useRef<GuestDraft | null>(null);
   const [code, setCode] = useState("");
   const [transcript, setTranscript] = useState("");
   const content = useRef({ code: "", transcript: "" });
@@ -115,14 +118,28 @@ export default function InterviewStudio() {
         ]);
         if (!active) return;
         const requested = new URLSearchParams(location.search).get("attempt");
-        const row: Attempt = requested
-          ? await api(`/attempts/${requested}`)
-          : list[0] || (await api("/attempts", { method: "POST" }));
+        const pending = guestImport.current ?? readGuestImport();
+        const row: Attempt = pending
+          ? await api("/attempts", {
+              method: "POST",
+              body: JSON.stringify(pending),
+            })
+          : requested
+            ? await api(`/attempts/${requested}`)
+            : list[0] || (await api("/attempts", { method: "POST" }));
         if (!active) return;
         setProblem(p);
         current.current = row;
         setAttempt(row);
         history.replaceState(null, "", `?attempt=${row.id}`);
+        if (pending) {
+          guestImport.current = null;
+          try {
+            sessionStorage.removeItem(guestImportKey);
+          } catch {
+            // The imported draft is already saved on the server.
+          }
+        }
         const cached = JSON.parse(
           sessionStorage.getItem(cacheKey(row.id)) || "null",
         );
@@ -272,6 +289,23 @@ export default function InterviewStudio() {
     saveQueue.current = task;
     return task;
   }
+  function readGuestImport(): GuestDraft | null {
+    try {
+      return JSON.parse(sessionStorage.getItem(guestImportKey) || "null");
+    } catch {
+      return null;
+    }
+  }
+
+  function importGuestDraft(draft: GuestDraft) {
+    guestImport.current = draft;
+    try {
+      sessionStorage.setItem(guestImportKey, JSON.stringify(draft));
+    } catch {
+      // Keep the draft in memory when this tab cannot use storage.
+    }
+  }
+
   async function login(event: React.FormEvent) {
     event.preventDefault();
     setError("");
@@ -492,6 +526,7 @@ export default function InterviewStudio() {
           </p>
         ) : null
       }
+      onGuestDraft={importGuestDraft}
       onEmail={setEmail}
       onPassword={setPassword}
       onTab={setTab}

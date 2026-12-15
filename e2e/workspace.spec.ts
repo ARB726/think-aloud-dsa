@@ -10,6 +10,48 @@ async function signIn(page: Page, email = "alex@example.test") {
   await expect(page.getByLabel("Python code")).toBeVisible();
 }
 
+test("guest text stays local until it is saved as a new draft after sign-in", async ({
+  page,
+}) => {
+  const writes: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      request.url().endsWith("/api/attempts")
+    ) {
+      writes.push(request.url());
+    }
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try a practice problem" }).click();
+  await expect(
+    page.getByRole("heading", { name: "A quiet window" }),
+  ).toBeVisible();
+  await page.getByLabel("Python code").fill("# Code from the guest preview");
+  await page.getByLabel("Your explanation").fill("Maintain a sliding window.");
+  await expect(page.getByRole("button", { name: "Run samples" })).toHaveCount(
+    0,
+  );
+  expect(writes).toHaveLength(0);
+  await page.getByRole("button", { name: "Continue to sign in" }).click();
+  await page.reload();
+  await page.getByLabel("Email", { exact: true }).fill("alex@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("practice-local");
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByLabel("Python code")).toHaveValue(
+    "# Code from the guest preview",
+  );
+  await expect(page.getByLabel("Editable transcript")).toHaveValue(
+    "Maintain a sliding window.",
+  );
+  expect(writes).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByLabel("Editable transcript")).toHaveValue(
+    "Maintain a sliding window.",
+  );
+  expect(writes).toHaveLength(1);
+});
+
 test("landing preview tilts under the pointer and respects reduced motion", async ({
   page,
 }) => {

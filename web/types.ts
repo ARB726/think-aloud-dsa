@@ -25,3 +25,5 @@ export type Run = {
   results: { passed: boolean; actual: unknown; expected: number }[];
   error: string | null;
 };
+
+export type GuestDraft = Pick<Attempt, "id" | "code" | "transcript">;
