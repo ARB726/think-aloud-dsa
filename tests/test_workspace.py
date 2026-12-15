@@ -36,6 +36,26 @@ def test_auth_and_full_draft_recovery(client):
     assert client.post(path + "/runs", headers=owner, json={"revision": 0}).status_code == 409
 
 
+def test_guest_import_is_owned_and_idempotent(client):
+    preview = client.get("/api/practice-preview")
+    assert preview.status_code == 200
+    assert preview.json() == {key: PROBLEM[key] for key in ("title", "description", "starter")}
+    draft = {
+        "id": "156ae1b9-45e2-4dcf-b71f-3ecd84cfd959",
+        "code": "# My guest code",
+        "transcript": "Use a window.",
+    }
+    assert client.post("/api/attempts", json=draft).status_code == 401
+    owner, stranger = login(client), login(client, "sam@example.test")
+    original = client.post("/api/attempts", headers=owner, json=draft)
+    assert original.status_code == 201
+    assert {key: original.json()[key] for key in draft} == draft
+    assert client.post("/api/attempts", headers=owner, json=draft).json() == original.json()
+    assert client.post("/api/attempts", headers=stranger, json=draft).status_code == 409
+    assert len(client.get("/api/attempts", headers=owner).json()) == 1
+    assert client.get("/api/attempts", headers=stranger).json() == []
+
+
 def test_second_student_cannot_read_change_run_or_transcribe(client):
     alex, sam = login(client), login(client, "sam@example.test")
     row = client.post("/api/attempts", headers=alex).json()
