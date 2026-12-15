@@ -1744,3 +1744,33 @@ kbd {
     display: none;
   }
 }
+.guest-preview-link {
+  margin-top: 14px;
+}
+.guest-practice {
+  width: min(100% - 32px, 860px);
+  margin: 48px auto;
+}
+.guest-practice > .quiet {
+  margin-bottom: 22px;
+}
+.guest-practice > p {
+  color: var(--muted);
+}
+.guest-practice-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 22px 0 16px;
+}
+.guest-practice-fields textarea {
+  margin-top: 8px;
+}
+.guest-code {
+  font-family: var(--mono);
+}
+@media (max-width: 600px) {
+  .guest-practice-fields {
+    grid-template-columns: 1fr;
+  }
+}

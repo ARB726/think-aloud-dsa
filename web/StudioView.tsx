@@ -12,8 +12,9 @@ import { MicrophoneWaveform } from "./MicrophoneWaveform";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type React from "react";
 import { Brand, Icon, type IconName } from "./Icon";
+import { GuestPractice } from "./GuestPractice";
 import { LoginScreen } from "./LoginScreen";
-import type { Attempt, Problem, Run, Session } from "./types";
+import type { Attempt, GuestDraft, Problem, Run, Session } from "./types";
 
 type Props = {
   session: Session | null;
@@ -36,6 +37,7 @@ type Props = {
   liveInterview: React.ReactNode;
   clipStream: MediaStream | null;
   conflict: boolean;
+  onGuestDraft: (draft: GuestDraft) => void;
   onEmail: (value: string) => void;
   onPassword: (value: string) => void;
   onTab: (tab: string) => void;
@@ -103,6 +105,8 @@ export function StudioView(props: Props) {
     recording,
     transcribing,
   } = props;
+  const [showGuest, setShowGuest] = useState(false);
+  const [guestDraft, setGuestDraft] = useState<GuestDraft | null>(null);
   const [focused, setFocused] = useState(false);
   const [prompt, setPrompt] = useState<keyof typeof prompts>("Approach");
   const [seconds, setSeconds] = useState(0);
@@ -155,6 +159,26 @@ export function StudioView(props: Props) {
     });
   }
 
+  useEffect(() => {
+    if (session) setGuestDraft(null);
+  }, [session]);
+
+  if (!session && showGuest)
+    return (
+      <GuestPractice
+        draft={guestDraft}
+        onBack={(draft) => {
+          setGuestDraft(draft);
+          setShowGuest(false);
+        }}
+        onContinue={(draft) => {
+          setGuestDraft(draft);
+          props.onGuestDraft(draft);
+          setShowGuest(false);
+        }}
+      />
+    );
+
   if (!session)
     return (
       <LoginScreen
@@ -163,6 +187,7 @@ export function StudioView(props: Props) {
         busy={busy}
         demo={config.demo}
         error={error}
+        onTryPractice={() => setShowGuest(true)}
         onEmail={props.onEmail}
         onPassword={props.onPassword}
         onLogin={props.onLogin}

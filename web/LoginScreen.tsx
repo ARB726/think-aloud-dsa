@@ -8,6 +8,7 @@ type Props = {
   busy: boolean;
   demo: boolean;
   error: string;
+  onTryPractice: () => void;
   onEmail: (value: string) => void;
   onPassword: (value: string) => void;
   onLogin: (event: React.FormEvent) => Promise<void>;
@@ -19,6 +20,7 @@ export function LoginScreen({
   busy,
   demo,
   error,
+  onTryPractice,
   onEmail,
   onPassword,
   onLogin,
@@ -141,6 +143,13 @@ export function LoginScreen({
               </small>
             </aside>
           )}
+          <button
+            className="guest-preview-link"
+            type="button"
+            onClick={onTryPractice}
+          >
+            Try a practice problem
+          </button>
           <p className="login-footnote">
             <Icon name="save" />
             Your code and explanation are saved as you work.
