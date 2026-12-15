@@ -109,6 +109,7 @@ export function StudioView(props: Props) {
   const numbers = useRef<HTMLPreElement>(null);
   const highlight = useRef<HTMLPreElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
+  const workspace = useRef<HTMLElement>(null);
   const tokens = useMemo(() => pythonTokens(code), [code]);
   const words = transcript.trim() ? transcript.trim().split(/\s+/).length : 0;
   const lines = code.split("\n").length;
@@ -127,12 +128,27 @@ export function StudioView(props: Props) {
     return () => clearInterval(timer);
   }, [recording]);
 
-  function goTo(panel: string) {
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = workspace.current;
+    if (!focused || !viewport || !element) return;
+    const fitEditor = () =>
+      element.style.setProperty("--editor-viewport", `${viewport.height}px`);
+    fitEditor();
+    viewport.addEventListener("resize", fitEditor);
+    return () => {
+      viewport.removeEventListener("resize", fitEditor);
+      element.style.removeProperty("--editor-viewport");
+    };
+  }, [focused]);
+
+  function goTo(panel: string, moveFocus = true) {
     if (panel !== "code") setFocused(false);
     props.onTab(panel);
     requestAnimationFrame(() => {
       const target = document.getElementById(`${panel}-panel`);
       target?.scrollIntoView({ block: "nearest", behavior: "auto" });
+      if (!moveFocus) return;
       if (panel === "code") editor.current?.focus({ preventScroll: true });
       if (panel === "explanation")
         document.getElementById("transcript")?.focus({ preventScroll: true });
@@ -346,7 +362,7 @@ export function StudioView(props: Props) {
               <button
                 key={value}
                 aria-pressed={tab === value}
-                onClick={() => goTo(value)}
+                onClick={(event) => goTo(value, event.detail === 0)}
               >
                 <Icon name={icon} />
                 {label}
@@ -354,7 +370,10 @@ export function StudioView(props: Props) {
             ))}
           </nav>
 
-          <main className={`workspace ${focused ? "is-focused" : ""}`}>
+          <main
+            ref={workspace}
+            className={`workspace ${focused ? "is-focused" : ""}`}
+          >
             <section
               id="problem-panel"
               className={`panel problem-panel ${tab === "problem" ? "active" : ""}`}
