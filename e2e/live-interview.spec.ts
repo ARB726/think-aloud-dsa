@@ -10,15 +10,17 @@ async function prepare(
     }),
   );
   await page.route("**/api/attempts/*/interviews", (route) =>
-    route.fulfill({
-      status: 201,
-      json: {
-        id: "live-fixture",
-        token: "ephemeral",
-        setup: { model: "models/gemini-4-live" },
-        expires_at: Date.now() / 1000 + 60,
-      },
-    }),
+    route.request().method() === "GET"
+      ? route.fulfill({ body: "null", contentType: "application/json" })
+      : route.fulfill({
+          status: 201,
+          json: {
+            id: "live-fixture",
+            token: "ephemeral",
+            setup: { model: "models/gemini-4-live" },
+            expires_at: Date.now() / 1000 + 60,
+          },
+        }),
   );
   await page.route("**/api/attempts/*/interviews/live-fixture", (route) =>
     route.fulfill({ status: 204 }),
@@ -232,6 +234,37 @@ test("live controls play two spoken questions, capture final captions, and show 
   expect(resources.stopped).toBeGreaterThan(0);
   expect(resources.closed).toBe(1);
   expect(resources.played).toBe(2);
+});
+
+test("refresh recovers a pending scorecard even with voice disabled", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.route("**/api/config", (route) =>
+    route.fulfill({
+      json: { demo: true, transcription: false, live_interview: false },
+    }),
+  );
+  let reads = 0;
+  await page.route("**/api/attempts/*/interviews", (route) =>
+    route.fulfill({
+      json:
+        ++reads === 1
+          ? { status: "finishing", scorecard: null }
+          : {
+              status: "complete",
+              scorecard: { revision: 1, total: 85, sample: null, rubric: null },
+            },
+    }),
+  );
+  await page.reload();
+  await expect(
+    page.getByText("Your interview scorecard is still processing?"),
+  ).toBeVisible();
+  await expect(page.getByText("Overall score 85 out of 100")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Start live interview" }),
+  ).toHaveCount(0);
 });
 
 test("live microphone meter follows mute and reduced motion", async ({

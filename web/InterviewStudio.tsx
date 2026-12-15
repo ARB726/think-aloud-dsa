@@ -474,10 +474,11 @@ export default function InterviewStudio() {
       conflict={conflicted.current}
       liveVoice={liveVoice}
       liveInterview={
-        config.live_interview && attempt ? (
+        attempt ? (
           <LiveInterview
             key={attempt.id}
             attemptId={attempt.id}
+            canStart={config.live_interview}
             blocked={
               recording || transcribing || mic === "Requesting microphone…"
             }
@@ -485,11 +486,6 @@ export default function InterviewStudio() {
             persist={persist}
             onVoiceUse={setLiveVoice}
           />
-        ) : attempt ? (
-          <p role="status">
-            Live AI voice is unavailable. You can still type your explanation
-            below.
-          </p>
         ) : null
       }
       onEmail={setEmail}
