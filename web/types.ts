@@ -6,18 +6,24 @@ export type Session = {
 export type Attempt = {
   id: string;
   revision: number;
+  problem_id: string;
   code: string;
   transcript: string;
   updated_at: string;
 };
-export type Problem = {
+export type ProblemSummary = { id: string; title: string; topic: string };
+export type Problem = ProblemSummary & {
   title: string;
   topic: string;
   difficulty: string;
   description: string;
   starter: string;
   constraints: string[];
-  samples: { readings: number[]; budget: number; expected: number }[];
+  signature?: string;
+  samples: (
+    | { readings: number[]; budget: number; expected: number }
+    | { args: unknown[]; expected: number }
+  )[];
 };
 export type Run = {
   revision: number;

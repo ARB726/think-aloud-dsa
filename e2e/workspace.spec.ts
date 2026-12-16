@@ -3,12 +3,33 @@ import { mkdirSync } from "node:fs";
 mkdirSync(".local", { recursive: true });
 
 async function signIn(page: Page, email = "alex@example.test") {
-  await page.goto("/");
+  await page.goto("/?problem=quiet-window");
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill("practice-local");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByLabel("Python code")).toBeVisible();
 }
+
+test("opens a catalog exercise and reloads its own draft", async ({ page }) => {
+  await signIn(page);
+  await page.getByLabel("Practice problem").selectOption("repeat-parcels");
+  await page.getByRole("button", { name: "Open problem" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Repeat parcels" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Python code")).toHaveValue(
+    /def solve\(parcels\)/,
+  );
+  await page.getByLabel("Python code").fill("# my parcel draft");
+  await expect(
+    page.getByText("All changes saved", { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Repeat parcels" }),
+  ).toBeVisible();
+  await expect(page.getByLabel("Python code")).toHaveValue("# my parcel draft");
+});
 
 test("guest text stays local until it is saved as a new draft after sign-in", async ({
   page,
@@ -152,7 +173,7 @@ test("narrow layout has keyboard-accessible tabs and no horizontal overflow", as
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/?problem=quiet-window");
   await page.getByLabel("Email", { exact: true }).fill("sam@example.test");
   await page.getByLabel("Password", { exact: true }).fill("practice-local");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

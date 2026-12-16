@@ -161,7 +161,7 @@ async function prepare(
       WebSocket: MockSocket,
     });
   }, scenario);
-  await page.goto("/");
+  await page.goto("/?problem=quiet-window");
   await page.getByLabel("Email", { exact: true }).fill("alex@example.test");
   await page.getByLabel("Password", { exact: true }).fill("practice-local");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

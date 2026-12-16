@@ -1,6 +1,6 @@
 # Think Aloud DSA
 
-Practice one original Python interview problem while explaining your reasoning. PR 1 adds a responsive React workspace, FastAPI, saved drafts, visible sample runs in restricted Docker containers, microphone recording, and an editable transcript.
+Practice original Python interview problems across 18 algorithm categories while explaining your reasoning. Sign in to use the practice problem picker. Each exercise keeps its own draft. PR 1 adds a responsive React workspace, FastAPI, saved drafts, visible sample runs in restricted Docker containers, microphone recording, and an editable transcript.
 
 ## Run locally (PowerShell)
 
@@ -15,6 +15,8 @@ uv run uvicorn server.app:create_app --factory --host 127.0.0.1 --port 8000
 ```
 
 In a second terminal, run `npm run dev` and open http://127.0.0.1:5173. Local demo sign-in: `alex@example.test` or `sam@example.test`, password `practice-local`. Demo auth is explicitly enabled, uses process-local signed sessions, and is unsuitable for public hosting. Restarting the API requires signing in again; drafts remain in `drafts.db`.
+
+Rebuild the Python runner image when upgrading to the exercise catalog so it can run the new exercises.
 
 Without Docker, the editor, drafts, recording, and typed explanations work; **Run samples** reports that the isolated runner is unavailable. There is no host execution fallback. Recording needs HTTPS or localhost and permission. Without a speech provider, audio is discarded and the UI tells you to type. Cloud transcription is configured only on the server; see [.env.example](.env.example).
 
