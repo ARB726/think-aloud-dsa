@@ -170,6 +170,14 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
             raise HTTPException(503, "Live voice could not connect. You can continue by typing.") from None
         return {**offer, "id": identity, "expires_at": expires_at}
 
+    @app.get("/api/attempts/{attempt_id}/interviews")
+    def latest_score(attempt_id: str, user=Depends(owner)):
+        owned(attempt_id, user)
+        session = interviews.latest_score(user, attempt_id)
+        if session is None:
+            return None
+        return {"status": session["status"], "scorecard": json.loads(session["scorecard"] or "null")}
+
     @app.get("/api/attempts/{attempt_id}/interviews/{identity}")
     def read_interview(attempt_id: str, identity: str, user=Depends(owner)):
         session = interviews.get(user, attempt_id, identity)

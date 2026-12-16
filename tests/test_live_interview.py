@@ -163,6 +163,8 @@ def test_only_attempt_owner_can_start_finish_or_read(interview):
     assert client.post(path, json={"revision": 0}).status_code == 401
     assert client.post(path, headers=stranger, json={"revision": 0}).status_code == 404
     session = start(client, owner, path)
+    assert client.get(path).status_code == 401
+    assert client.get(path, headers=stranger).status_code == 404
     assert score(client, stranger, session).status_code == 404
     assert client.get(session, headers=stranger).status_code == 404
     assert client.delete(session, headers=stranger).status_code == 404
@@ -190,6 +192,7 @@ def test_score_uses_saved_revision_and_replays_after_draft_edit(interview):
     )
     assert score(client, owner, session).json() == card
     assert client.get(session, headers=owner).json()["scorecard"] == card
+    assert client.get(path, headers=owner).json() == {"status": "complete", "scorecard": card}
     assert runner.calls == [(PROBLEM["starter"], "python3")]
     assert len(provider.calls) == 2
 

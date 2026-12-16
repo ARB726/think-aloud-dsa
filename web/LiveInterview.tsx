@@ -48,6 +48,7 @@ type SessionResources = {
 type Props = {
   attemptId: string;
   blocked: boolean;
+  canStart: boolean;
   persist: () => Promise<Attempt>;
   api: (path: string, options?: RequestInit) => Promise<any>;
   onVoiceUse: (active: boolean) => void;
@@ -105,12 +106,15 @@ function playAudio(
 export function LiveInterview({
   attemptId,
   blocked,
+  canStart,
   persist,
   api,
   onVoiceUse,
 }: Props) {
   const base = `/attempts/${attemptId}/interviews`;
   const [phase, setPhase] = useState<
+    | "recovering"
+    | "recovery-error"
     | "idle"
     | "connecting"
     | "live"
@@ -118,7 +122,8 @@ export function LiveInterview({
     | "scoring"
     | "retry"
     | "done"
-  >("idle");
+  >("recovering");
+  const [recoveryCheck, setRecoveryCheck] = useState(0);
   const [message, setMessage] = useState("");
   const [muted, setMuted] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -148,6 +153,48 @@ export function LiveInterview({
       request.onVoiceUse(false);
     };
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let checks = 0;
+
+    async function recover() {
+      try {
+        const result: {
+          status: "finishing" | "complete";
+          scorecard: Scorecard | null;
+        } | null = await latest.current.api(base);
+        if (cancelled) return;
+        if (result?.scorecard) {
+          setScore(result.scorecard);
+          setPhase("done");
+          setMessage("Interview scorecard ready");
+        } else if (result?.status === "finishing" && checks++ < 45) {
+          setMessage("Your interview scorecard is still processing?");
+          timer = setTimeout(() => void recover(), 2000);
+        } else if (result?.status === "finishing") {
+          setPhase("recovery-error");
+          setMessage(
+            "Your scorecard is still processing. Check again in a moment.",
+          );
+        } else {
+          setPhase("idle");
+          setMessage("");
+        }
+      } catch {
+        if (cancelled) return;
+        setPhase("recovery-error");
+        setMessage("Could not check for the last interview scorecard.");
+      }
+    }
+
+    void recover();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [base, recoveryCheck]);
 
   function append(speaker: Turn["speaker"], text?: string) {
     if (!text) return;
@@ -194,7 +241,7 @@ export function LiveInterview({
   }
 
   async function start() {
-    if (active.current || blocked) return;
+    if (active.current || blocked || !canStart) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) {
       setMessage(
         "This browser cannot start live voice. You can continue by typing.",
@@ -486,6 +533,14 @@ export function LiveInterview({
 
   const canFinish =
     phase === "live" || phase === "interrupted" || phase === "retry";
+  if (!canStart && phase === "idle") {
+    return (
+      <p role="status">
+        Live AI voice is unavailable. You can still type your explanation or
+        record a clip.
+      </p>
+    );
+  }
   return (
     <section
       className="recording-card live-interview-card"
@@ -510,16 +565,30 @@ export function LiveInterview({
         </div>
       )}
       <div className="interview-actions">
-        {(phase === "idle" || phase === "done") && (
+        {phase === "recovery-error" && (
           <button
             type="button"
-            className="record"
-            disabled={blocked}
-            onClick={() => void start()}
+            onClick={() => {
+              setPhase("recovering");
+              setRecoveryCheck((check) => check + 1);
+            }}
           >
-            Start live interview
+            Check for scorecard
           </button>
         )}
+        {canStart &&
+          (phase === "idle" ||
+            phase === "done" ||
+            phase === "recovery-error") && (
+            <button
+              type="button"
+              className="record"
+              disabled={blocked}
+              onClick={() => void start()}
+            >
+              Start live interview
+            </button>
+          )}
         {phase === "live" && (
           <button type="button" aria-pressed={muted} onClick={toggleMute}>
             {muted ? "Unmute microphone" : "Mute microphone"}
