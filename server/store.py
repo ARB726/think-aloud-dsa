@@ -12,6 +12,7 @@ from sqlalchemy import (
     Table,
     Text,
     create_engine,
+    inspect,
     select,
     update,
 )
@@ -23,6 +24,7 @@ attempts = Table(
     Column("id", String, primary_key=True),
     Column("owner_id", String, nullable=False, index=True),
     Column("problem_id", String, nullable=False),
+    Column("language", String, nullable=False, server_default="python3"),
     Column("problem_version", String, nullable=False),
     Column("rubric_version", String, nullable=False),
     Column("topic_ids", Text, nullable=False),
@@ -84,13 +86,20 @@ class Store:
         )
         if "sqlite" in url:
             metadata.create_all(self.engine)
+            with self.engine.begin() as tx:
+                columns = inspect(tx).get_columns("attempts")
+                if not any(column["name"] == "language" for column in columns):
+                    tx.exec_driver_sql(
+                        "ALTER TABLE attempts ADD COLUMN language TEXT NOT NULL DEFAULT 'python3'"
+                    )
 
-    def create(self, owner, problem, *, attempt_id=None, code=None, transcript=""):
+    def create(self, owner, problem, *, attempt_id=None, code=None, transcript="", language="python3"):
         now = datetime.now(timezone.utc).isoformat()
         row = dict(
             id=attempt_id or str(uuid.uuid4()),
             owner_id=owner,
             problem_id=problem["id"],
+            language=language,
             problem_version=problem["version"],
             rubric_version=problem["rubric_version"],
             topic_ids=json.dumps(problem["topic_ids"]),

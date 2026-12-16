@@ -45,7 +45,7 @@ type Props = {
   clipStream: MediaStream | null;
   conflict: boolean;
   catalog: ProblemSummary[];
-  onOpenProblem: (id: string) => Promise<void>;
+  onOpenProblem: (id: string, language: string) => Promise<void>;
   onGuestDraft: (draft: GuestDraft) => void;
   onEmail: (value: string) => void;
   onPassword: (value: string) => void;
@@ -60,6 +60,11 @@ type Props = {
   onDownload: () => void;
   onReturnToLogin: () => void;
 };
+
+const languages = {
+  python3: { name: "Python", filename: "solution.py" },
+  javascript: { name: "JavaScript", filename: "solution.js" },
+} as const;
 
 const prompts = {
   Approach:
@@ -117,6 +122,7 @@ export function StudioView(props: Props) {
   const [showGuest, setShowGuest] = useState(false);
   const [guestDraft, setGuestDraft] = useState<GuestDraft | null>(null);
   const [selectedProblem, setSelectedProblem] = useState("");
+  const [selectedLanguage, setSelectedLanguage] = useState("");
   const [focused, setFocused] = useState(false);
   const [prompt, setPrompt] = useState<keyof typeof prompts>("Approach");
   const [seconds, setSeconds] = useState(0);
@@ -124,7 +130,13 @@ export function StudioView(props: Props) {
   const highlight = useRef<HTMLPreElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const workspace = useRef<HTMLElement>(null);
-  const tokens = useMemo(() => pythonTokens(code), [code]);
+  const language = attempt?.language ?? "python3";
+  const editorLanguage =
+    languages[language as keyof typeof languages] ?? languages.python3;
+  const tokens = useMemo(
+    () => (language === "python3" ? pythonTokens(code) : code),
+    [code, language],
+  );
   const words = transcript.trim() ? transcript.trim().split(/\s+/).length : 0;
   const lines = code.split("\n").length;
   const currentRun = Boolean(run && run.code === code);
@@ -390,7 +402,7 @@ export function StudioView(props: Props) {
             {(
               [
                 ["problem", "Problem", "book"],
-                ["code", "Python editor", "code"],
+                ["code", `${editorLanguage.name} editor`, "code"],
                 ["explanation", "Explanation", "mic"],
               ] as const
             ).map(([value, label, icon]) => (
@@ -428,7 +440,10 @@ export function StudioView(props: Props) {
                   className="exercise-picker"
                   onSubmit={(event) => {
                     event.preventDefault();
-                    void props.onOpenProblem(selectedProblem || problem.id);
+                    void props.onOpenProblem(
+                      selectedProblem || problem.id,
+                      selectedLanguage || language,
+                    );
                   }}
                 >
                   <label>
@@ -454,11 +469,26 @@ export function StudioView(props: Props) {
                       ))}
                     </select>
                   </label>
+                  <label>
+                    Language
+                    <select
+                      value={selectedLanguage || language}
+                      onChange={(event) =>
+                        setSelectedLanguage(event.target.value)
+                      }
+                    >
+                      {Object.entries(languages).map(([id, entry]) => (
+                        <option value={id} key={id}>
+                          {entry.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                   <button
                     type="submit"
                     disabled={
-                      !selectedProblem ||
-                      selectedProblem === problem.id ||
+                      ((!selectedProblem || selectedProblem === problem.id) &&
+                        (!selectedLanguage || selectedLanguage === language)) ||
                       busy ||
                       recording ||
                       transcribing ||
@@ -568,16 +598,16 @@ export function StudioView(props: Props) {
             <section
               id="code-panel"
               className={`panel editor-panel ${tab === "code" ? "active" : ""}`}
-              aria-label="Python editor"
+              aria-label={`${editorLanguage.name} editor`}
             >
               <div className="panel-title editor-title">
                 <div className="file-tab">
                   <Icon name="file" />
-                  <h2>solution.py</h2>
+                  <h2>{editorLanguage.filename}</h2>
                   <span className="file-dot" aria-hidden="true" />
                 </div>
                 <div className="editor-top-tools">
-                  <span className="language">Python 3.12</span>
+                  <span className="language">{editorLanguage.name}</span>
                   <button
                     className="focus-toggle"
                     onClick={() => setFocused((value) => !value)}
@@ -616,7 +646,7 @@ export function StudioView(props: Props) {
                   </pre>
                   <textarea
                     ref={editor}
-                    aria-label="Python code"
+                    aria-label={`${editorLanguage.name} code`}
                     className="code-editor"
                     value={code}
                     maxLength={30000}
@@ -892,7 +922,7 @@ export function StudioView(props: Props) {
             <span>
               Draft {attempt.id.slice(0, 8)} <i /> Revision {attempt.revision}
               <i />
-              Python 3.12
+              {editorLanguage.name}
             </span>
           </footer>
         </>

@@ -37,3 +37,21 @@ for topic, title, arguments, description, cases in EXERCISES:
         "signature": f"solve({arguments}) -> int",
         "samples": [{"args": args, "expected": expected} for args, expected in cases],
     }
+
+
+def problem_for_language(problem, language):
+    if language == "python3":
+        return problem
+    if problem is PROBLEM:
+        return {
+            **problem,
+            "starter": LANGUAGES[language].starter,
+            "signature": "quietWindow(readings, budget)",
+        }
+    arguments = problem["signature"].split("(", 1)[1].split(")", 1)[0]
+    signature = f"solve({arguments})"
+    return {
+        **problem,
+        "starter": f"function {signature} {{\n  return 0;\n}}\n",
+        "signature": signature,
+    }

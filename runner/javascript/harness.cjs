@@ -8,12 +8,14 @@ let error = null;
 
 try {
   runInContext(request.code, context, { timeout: 1000 });
-  for (const { readings, budget, expected } of request.samples) {
-    const value = runInContext(
-      `quietWindow(${JSON.stringify(readings)}, ${JSON.stringify(budget)})`,
-      context,
-      { timeout: 1000 },
+  for (const { args, readings, budget, expected } of request.samples) {
+    const entry = args ? "solve" : "quietWindow";
+    const values = (args ?? [readings, budget]).map((arg) =>
+      JSON.stringify(arg),
     );
+    const value = runInContext(`${entry}(${values.join(", ")})`, context, {
+      timeout: 1000,
+    });
     const valid = Number.isSafeInteger(value) && Math.abs(value) < 1e12;
     results.push({
       passed: valid && value === expected,

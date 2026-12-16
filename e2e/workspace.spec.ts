@@ -31,6 +31,38 @@ test("opens a catalog exercise and reloads its own draft", async ({ page }) => {
   await expect(page.getByLabel("Python code")).toHaveValue("# my parcel draft");
 });
 
+test("keeps separate Python and JavaScript drafts for an exercise", async ({
+  page,
+}) => {
+  await signIn(page);
+  await page.getByLabel("Practice problem").selectOption("repeat-parcels");
+  await page
+    .getByRole("combobox", { name: "Language", exact: true })
+    .selectOption("javascript");
+  await page.getByRole("button", { name: "Open problem" }).click();
+  await expect(page.getByLabel("JavaScript code")).toHaveValue(
+    /function solve/,
+  );
+  await page.getByLabel("JavaScript code").fill("// JavaScript parcel notes");
+  await expect(
+    page.getByText("All changes saved", { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("combobox", { name: "Language", exact: true })
+    .selectOption("python3");
+  await page.getByRole("button", { name: "Open problem" }).click();
+  await expect(page.getByLabel("Python code")).not.toHaveValue(
+    "// JavaScript parcel notes",
+  );
+  await page
+    .getByRole("combobox", { name: "Language", exact: true })
+    .selectOption("javascript");
+  await page.getByRole("button", { name: "Open problem" }).click();
+  await expect(page.getByLabel("JavaScript code")).toHaveValue(
+    "// JavaScript parcel notes",
+  );
+});
+
 test("guest text stays local until it is saved as a new draft after sign-in", async ({
   page,
 }) => {
