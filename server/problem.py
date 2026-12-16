@@ -1,3 +1,4 @@
+from runner.compiled.catalog_abi import COMPILED_LANGUAGES, argument_types, starter
 from server.exercises import EXERCISES
 from server.languages import LANGUAGES
 
@@ -46,9 +47,16 @@ def problem_for_language(problem, language):
         return {
             **problem,
             "starter": LANGUAGES[language].starter,
-            "signature": "quietWindow(readings, budget)",
+            "signature": next(
+                line.strip().rstrip("{").strip()
+                for line in LANGUAGES[language].starter.splitlines()
+                if "quiet" in line
+            ),
         }
     arguments = problem["signature"].split("(", 1)[1].split(")", 1)[0]
+    if language in COMPILED_LANGUAGES:
+        signature, code = starter(language, arguments.split(", "), argument_types(problem["samples"]))
+        return {**problem, "starter": code, "signature": signature}
     signature = f"solve({arguments})"
     return {
         **problem,

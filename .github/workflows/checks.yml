@@ -39,6 +39,8 @@ jobs:
         with: { version: '0.13.8', python-version: '3.12' }
       - run: uv sync --locked
       - run: docker build -t think-aloud-runner:1 runner
+      - run: docker build -t think-aloud-runner-javascript:1 runner/javascript
+      - run: docker build -t think-aloud-runner-compiled:1 runner/compiled
       - run: uv run pytest -m docker -q
         env: { RUN_DOCKER_TESTS: '1' }
   browser:
