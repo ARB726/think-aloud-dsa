@@ -1774,3 +1774,22 @@ kbd {
     grid-template-columns: 1fr;
   }
 }
+.exercise-picker {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+.exercise-picker select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--control-border);
+  border-radius: 6px;
+  background: var(--inset);
+  color: var(--ink);
+  font: inherit;
+}
+.exercise-picker button {
+  justify-self: start;
+}

@@ -14,7 +14,14 @@ import type React from "react";
 import { Brand, Icon, type IconName } from "./Icon";
 import { GuestPractice } from "./GuestPractice";
 import { LoginScreen } from "./LoginScreen";
-import type { Attempt, GuestDraft, Problem, Run, Session } from "./types";
+import type {
+  Attempt,
+  GuestDraft,
+  Problem,
+  ProblemSummary,
+  Run,
+  Session,
+} from "./types";
 
 type Props = {
   session: Session | null;
@@ -37,6 +44,8 @@ type Props = {
   liveInterview: React.ReactNode;
   clipStream: MediaStream | null;
   conflict: boolean;
+  catalog: ProblemSummary[];
+  onOpenProblem: (id: string) => Promise<void>;
   onGuestDraft: (draft: GuestDraft) => void;
   onEmail: (value: string) => void;
   onPassword: (value: string) => void;
@@ -56,7 +65,7 @@ const prompts = {
   Approach:
     "What stays true as your window grows or shrinks? Walk through your plan before the details.",
   "Edge cases":
-    "What happens with an empty list, a zero budget, or a reading larger than the budget?",
+    "Which smallest valid inputs, repeated values, or boundary values should you check?",
   Complexity:
     "How many times can each pointer visit a reading? Explain the time and extra space you need.",
 };
@@ -107,6 +116,7 @@ export function StudioView(props: Props) {
   } = props;
   const [showGuest, setShowGuest] = useState(false);
   const [guestDraft, setGuestDraft] = useState<GuestDraft | null>(null);
+  const [selectedProblem, setSelectedProblem] = useState("");
   const [focused, setFocused] = useState(false);
   const [prompt, setPrompt] = useState<keyof typeof prompts>("Approach");
   const [seconds, setSeconds] = useState(0);
@@ -414,6 +424,51 @@ export function StudioView(props: Props) {
                 <span className="panel-meta">ORIGINAL PROBLEM</span>
               </div>
               <div className="problem-body">
+                <form
+                  className="exercise-picker"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void props.onOpenProblem(selectedProblem || problem.id);
+                  }}
+                >
+                  <label>
+                    Practice problem
+                    <select
+                      value={selectedProblem || problem.id}
+                      onChange={(event) =>
+                        setSelectedProblem(event.target.value)
+                      }
+                    >
+                      {[
+                        ...new Set(props.catalog.map((entry) => entry.topic)),
+                      ].map((topic) => (
+                        <optgroup key={topic} label={topic}>
+                          {props.catalog
+                            .filter((entry) => entry.topic === topic)
+                            .map((entry) => (
+                              <option key={entry.id} value={entry.id}>
+                                {entry.title}
+                              </option>
+                            ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={
+                      !selectedProblem ||
+                      selectedProblem === problem.id ||
+                      busy ||
+                      recording ||
+                      transcribing ||
+                      props.liveVoice
+                    }
+                  >
+                    Open problem
+                  </button>
+                </form>
+
                 <div className="tags">
                   <span className="difficulty">{problem.difficulty}</span>
                   <span>{problem.topic}</span>
@@ -423,34 +478,37 @@ export function StudioView(props: Props) {
                 <div className="function-card">
                   <span>YOUR FUNCTION</span>
                   <code>
-                    quiet_window(readings, budget)
-                    <br />
-                    <b>→ int</b>
+                    {problem.signature ??
+                      "quiet_window(readings, budget) -> int"}
                   </code>
                 </div>
-                <div className="section-label">
-                  <h3>See it in action</h3>
-                </div>
-                <div
-                  className="window-visual"
-                  aria-label="Example window: readings 3, 1, 1 have total noise 5 and length 3"
-                >
-                  <div className="reading-cells">
-                    {[2, 1, 3, 1, 1].map((n, i) => (
-                      <span key={i} className={i >= 2 ? "selected" : ""}>
-                        {n}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="window-caption">
-                    <span>
-                      Budget <strong>5</strong>
-                    </span>
-                    <span>
-                      Longest window <strong>3</strong>
-                    </span>
-                  </div>
-                </div>
+                {!problem.signature && (
+                  <>
+                    <div className="section-label">
+                      <h3>See it in action</h3>
+                    </div>
+                    <div
+                      className="window-visual"
+                      aria-label="Example window: readings 3, 1, 1 have total noise 5 and length 3"
+                    >
+                      <div className="reading-cells">
+                        {[2, 1, 3, 1, 1].map((n, i) => (
+                          <span key={i} className={i >= 2 ? "selected" : ""}>
+                            {n}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="window-caption">
+                        <span>
+                          Budget <strong>5</strong>
+                        </span>
+                        <span>
+                          Longest window <strong>3</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </>
+                )}
                 <div className="examples">
                   <h3>Sample cases</h3>
                   {problem.samples.map((sample, i) => (
@@ -460,9 +518,20 @@ export function StudioView(props: Props) {
                       </span>
                       <div>
                         <code>
-                          readings = {JSON.stringify(sample.readings)}
-                          <br />
-                          budget = {sample.budget}
+                          {"args" in sample ? (
+                            <>
+                              Inputs:{" "}
+                              {sample.args
+                                .map((value) => JSON.stringify(value))
+                                .join(", ")}
+                            </>
+                          ) : (
+                            <>
+                              readings = {JSON.stringify(sample.readings)}
+                              <br />
+                              budget = {sample.budget}
+                            </>
+                          )}
                         </code>
                         <span className="expected">
                           Expected <b>{sample.expected}</b>
@@ -471,22 +540,28 @@ export function StudioView(props: Props) {
                     </div>
                   ))}
                 </div>
-                <h3>Keep in mind</h3>
-                <ul className="constraints">
-                  {problem.constraints.map((constraint) => (
-                    <li key={constraint}>{constraint}</li>
-                  ))}
-                </ul>
-                <details className="hint">
-                  <summary>
-                    <Icon name="bulb" />
-                    Need a nudge?
-                  </summary>
-                  <p>
-                    Every reading is non-negative. What happens to the total
-                    when you extend a window, or remove its leftmost reading?
-                  </p>
-                </details>
+                {problem.constraints.length > 0 && (
+                  <>
+                    <h3>Keep in mind</h3>
+                    <ul className="constraints">
+                      {problem.constraints.map((constraint) => (
+                        <li key={constraint}>{constraint}</li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+                {!problem.signature && (
+                  <details className="hint">
+                    <summary>
+                      <Icon name="bulb" />
+                      Need a nudge?
+                    </summary>
+                    <p>
+                      Every reading is non-negative. What happens to the total
+                      when you extend a window, or remove its leftmost reading?
+                    </p>
+                  </details>
+                )}
               </div>
             </section>
 
@@ -779,7 +854,11 @@ export function StudioView(props: Props) {
                       ),
                     )}
                   </div>
-                  <p>{prompts[prompt]}</p>
+                  <p>
+                    {problem.signature && prompt === "Approach"
+                      ? "What should stay true after each step of your approach?"
+                      : prompts[prompt]}
+                  </p>
                 </div>
                 <label className="transcript-label" htmlFor="transcript">
                   Editable transcript

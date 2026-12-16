@@ -4,7 +4,14 @@ import React, { useEffect, useRef, useState } from "react";
 
 import { LiveInterview } from "./LiveInterview";
 import { StudioView } from "./StudioView";
-import type { Attempt, GuestDraft, Problem, Run, Session } from "./types";
+import type {
+  Attempt,
+  GuestDraft,
+  Problem,
+  ProblemSummary,
+  Run,
+  Session,
+} from "./types";
 
 const guestImportKey = "practice-preview-import";
 
@@ -31,6 +38,7 @@ export default function InterviewStudio() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [catalog, setCatalog] = useState<ProblemSummary[]>([]);
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const current = useRef<Attempt | null>(null);
   const guestImport = useRef<GuestDraft | null>(null);
@@ -112,12 +120,12 @@ export default function InterviewStudio() {
     let active = true;
     (async () => {
       try {
-        const [p, list] = await Promise.all([
-          api("/problem"),
-          api("/attempts"),
-        ]);
+        const [problems, list]: [ProblemSummary[], Attempt[]] =
+          await Promise.all([api("/problems"), api("/attempts")]);
         if (!active) return;
-        const requested = new URLSearchParams(location.search).get("attempt");
+        const parameters = new URLSearchParams(location.search);
+        const requested = parameters.get("attempt");
+        const selected = parameters.get("problem");
         const pending = guestImport.current ?? readGuestImport();
         const row: Attempt = pending
           ? await api("/attempts", {
@@ -126,9 +134,19 @@ export default function InterviewStudio() {
             })
           : requested
             ? await api(`/attempts/${requested}`)
-            : list[0] || (await api("/attempts", { method: "POST" }));
+            : selected
+              ? (list.find((attempt) => attempt.problem_id === selected) ??
+                (await api(
+                  `/attempts?problem_id=${encodeURIComponent(selected)}`,
+                  { method: "POST" },
+                )))
+              : list[0] || (await api("/attempts", { method: "POST" }));
+        const problem: Problem = await api(
+          `/problem?problem_id=${encodeURIComponent(row.problem_id)}`,
+        );
         if (!active) return;
-        setProblem(p);
+        setCatalog(problems);
+        setProblem(problem);
         current.current = row;
         setAttempt(row);
         history.replaceState(null, "", `?attempt=${row.id}`);
@@ -343,6 +361,20 @@ export default function InterviewStudio() {
       showError(e);
     }
   }
+  async function openProblem(id: string) {
+    if (id === problem?.id || busy || recording || transcribing || liveVoice)
+      return;
+    setBusy(true);
+    setError("");
+    try {
+      await persist();
+      location.assign(`?problem=${encodeURIComponent(id)}`);
+    } catch (error) {
+      showError(error);
+      setBusy(false);
+    }
+  }
+
   async function runSamples() {
     setBusy(true);
     setError("");
@@ -522,6 +554,8 @@ export default function InterviewStudio() {
           />
         ) : null
       }
+      catalog={catalog}
+      onOpenProblem={openProblem}
       onGuestDraft={importGuestDraft}
       onEmail={setEmail}
       onPassword={setPassword}
