@@ -1462,6 +1462,35 @@ kbd {
   .mobile-tabs button svg {
     margin-right: 4px;
   }
+  .mobile-tabs {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding-block: 8px;
+    background: var(--page);
+    border-bottom: 1px solid var(--line);
+  }
+  .workspace .panel {
+    scroll-margin-top: 66px;
+  }
+  .workspace .editor-panel {
+    overflow: clip;
+  }
+  .editor-toolbar {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+  }
+  .workspace.is-focused .editor-wrap {
+    flex: none;
+    min-height: 0;
+    height: clamp(10rem, calc(var(--editor-viewport, 100dvh) - 10rem), 36rem);
+  }
+  .workspace.is-focused .code-editor {
+    min-height: 0;
+  }
   .workspace.is-focused .panel.active {
     display: flex;
   }
