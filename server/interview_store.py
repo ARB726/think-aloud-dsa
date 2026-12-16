@@ -89,6 +89,7 @@ class InterviewStore:
         snapshot = json.dumps(
             {
                 "revision": attempt["revision"],
+                "problem_id": attempt.get("problem_id", "quiet-window"),
                 "code": attempt["code"],
                 "language": language,
                 "turns": turns,

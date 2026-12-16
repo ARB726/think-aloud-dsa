@@ -36,6 +36,28 @@ def test_auth_and_full_draft_recovery(client):
     assert client.post(path + "/runs", headers=owner, json={"revision": 0}).status_code == 409
 
 
+def test_pattern_catalog_binds_attempt_and_runner_to_selected_exercise(client, monkeypatch):
+    owner = login(client)
+    catalog = client.get("/api/problems", headers=owner).json()
+    topics = {entry["topic"].lower() for entry in catalog}
+    assert len(catalog) == 36 and len(topics) == 18
+    assert all(sum(entry["topic"].lower() == topic for entry in catalog) >= 2 for topic in topics)
+    problem = client.get("/api/problem?problem_id=repeat-parcels", headers=owner).json()
+    assert problem["samples"][0]["args"] == [["a", "a", "b", "b", "b"]]
+    attempt = client.post("/api/attempts?problem_id=repeat-parcels", headers=owner).json()
+    assert attempt["problem_id"] == problem["id"] and attempt["code"] == problem["starter"]
+
+    def run(self, code, *, problem):
+        assert problem["id"] == "repeat-parcels"
+        assert code == attempt["code"]
+        return {"results": [], "error": None}
+
+    monkeypatch.setattr("tests.conftest.FixtureRunner.run", run)
+    url = f"/api/attempts/{attempt['id']}/runs"
+    assert client.post(url, headers=owner, json={"revision": 0}).status_code == 200
+    assert client.post("/api/attempts?problem_id=unknown", headers=owner).status_code == 404
+
+
 def test_guest_import_is_owned_and_idempotent(client):
     preview = client.get("/api/practice-preview")
     assert preview.status_code == 200
