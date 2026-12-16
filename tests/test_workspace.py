@@ -6,7 +6,9 @@ import pytest
 from server.auth import Auth
 from server.runner import DockerRunner, RunnerUnavailable, RunOutput
 from server.store import Store
-from server.problem import PROBLEM
+from runner.compiled.catalog_abi import COMPILED_LANGUAGES
+from runner.compiled.harness import build
+from server.problem import PROBLEM, PROBLEMS, problem_for_language
 from tests.conftest import login
 
 
@@ -58,17 +60,18 @@ def test_pattern_catalog_binds_attempt_and_runner_to_selected_exercise(client, m
     assert client.post("/api/attempts?problem_id=unknown", headers=owner).status_code == 404
 
 
-def test_language_is_saved_with_the_attempt_and_used_for_runs(client, monkeypatch):
+@pytest.mark.parametrize("language", ["javascript", "c", "cpp", "java", "rust"])
+def test_language_is_saved_with_the_attempt_and_used_for_runs(client, monkeypatch, language):
     owner = login(client)
-    query = "?problem_id=repeat-parcels&language=javascript"
+    query = f"?problem_id=repeat-parcels&language={language}"
     attempt = client.post("/api/attempts" + query, headers=owner).json()
-    assert attempt["language"] == "javascript"
-    assert "function solve(parcels)" in attempt["code"]
+    assert attempt["language"] == language
+    assert "solve(" in attempt["code"]
     assert client.get("/api/problem" + query, headers=owner).json()["starter"] == attempt["code"]
     assert client.get("/api/attempts/" + attempt["id"], headers=owner).json() == attempt
 
-    def run(self, code, language, *, problem):
-        assert language == "javascript" and code == attempt["code"]
+    def run(self, code, requested_language, *, problem):
+        assert requested_language == language and code == attempt["code"]
         assert problem["id"] == attempt["problem_id"]
         return {"results": [], "error": None}
 
@@ -77,6 +80,15 @@ def test_language_is_saved_with_the_attempt_and_used_for_runs(client, monkeypatc
         client.post(f"/api/attempts/{attempt['id']}/runs", headers=owner, json={"revision": 0}).status_code
         == 200
     )
+
+
+@pytest.mark.parametrize("language", COMPILED_LANGUAGES)
+def test_native_sample_source_can_be_generated_for_the_entire_catalog(language):
+    for problem in PROBLEMS.values():
+        localized = problem_for_language(problem, language)
+        _, source, compile_command, executable = build(language, localized["starter"], problem["samples"])
+        assert localized["starter"] in source
+        assert compile_command and executable
 
 
 def test_guest_import_is_owned_and_idempotent(client):

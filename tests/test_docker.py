@@ -50,6 +50,73 @@ def test_real_javascript_catalog_execution():
 
 
 @pytest.mark.parametrize(
+    ("language", "solution"),
+    [
+        (
+            "c",
+            """
+#include <string.h>
+long long solve(StringList parcels) {
+    long long repeats = 0;
+    for (size_t i = 0; i < parcels.len; i++) {
+        size_t count = 0;
+        for (size_t j = 0; j < parcels.len; j++) {
+            if (strcmp(parcels.items[i], parcels.items[j]) != 0) continue;
+            if (j < i) { count = 0; break; }
+            count++;
+        }
+        if (count > 1) repeats++;
+    }
+    return repeats;
+}
+""",
+        ),
+        (
+            "cpp",
+            """
+#include <map>
+long long solve(std::vector<std::string> parcels) {
+    std::map<std::string, int> counts;
+    for (const auto& name : parcels) counts[name]++;
+    long long repeats = 0;
+    for (const auto& entry : counts) repeats += entry.second > 1;
+    return repeats;
+}
+""",
+        ),
+        (
+            "java",
+            """
+class Solution {
+    long solve(String[] parcels) {
+        var counts = new java.util.HashMap<String, Integer>();
+        for (String parcel : parcels) counts.merge(parcel, 1, Integer::sum);
+        return counts.values().stream().filter(count -> count > 1).count();
+    }
+}
+""",
+        ),
+        (
+            "rust",
+            """
+fn solve(parcels: Vec<String>) -> i64 {
+    let mut counts = std::collections::HashMap::new();
+    for parcel in parcels {
+        *counts.entry(parcel).or_insert(0) += 1;
+    }
+    counts.values().filter(|&&count| count > 1).count() as i64
+}
+""",
+        ),
+    ],
+)
+def test_real_compiled_catalog_execution(language, solution):
+    result = DockerRunner().run(solution, language, problem=PROBLEMS["repeat-parcels"])
+    assert result["error"] is None
+    assert len(result["results"]) == 2 and all(item["passed"] for item in result["results"])
+
+
+@pytest.mark.parametrize(
     "code",
     [
         "while True: pass",

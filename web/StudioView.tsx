@@ -64,6 +64,10 @@ type Props = {
 const languages = {
   python3: { name: "Python", filename: "solution.py" },
   javascript: { name: "JavaScript", filename: "solution.js" },
+  c: { name: "C", filename: "solution.c" },
+  cpp: { name: "C++", filename: "solution.cpp" },
+  java: { name: "Java", filename: "Solution.java" },
+  rust: { name: "Rust", filename: "solution.rs" },
 } as const;
 
 const prompts = {
