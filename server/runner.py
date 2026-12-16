@@ -35,8 +35,6 @@ class DockerRunner:
     }
 
     def run(self, code, language="python3", *, problem=PROBLEM):
-        if problem is not PROBLEM and language != "python3":
-            raise RunnerUnavailable("This exercise supports Python 3 sample runs")
         image = self.images.get(language)
         if image is None:
             raise RunnerUnavailable("No isolated runner is available for this language")

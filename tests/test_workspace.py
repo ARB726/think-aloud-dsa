@@ -58,6 +58,27 @@ def test_pattern_catalog_binds_attempt_and_runner_to_selected_exercise(client, m
     assert client.post("/api/attempts?problem_id=unknown", headers=owner).status_code == 404
 
 
+def test_language_is_saved_with_the_attempt_and_used_for_runs(client, monkeypatch):
+    owner = login(client)
+    query = "?problem_id=repeat-parcels&language=javascript"
+    attempt = client.post("/api/attempts" + query, headers=owner).json()
+    assert attempt["language"] == "javascript"
+    assert "function solve(parcels)" in attempt["code"]
+    assert client.get("/api/problem" + query, headers=owner).json()["starter"] == attempt["code"]
+    assert client.get("/api/attempts/" + attempt["id"], headers=owner).json() == attempt
+
+    def run(self, code, language, *, problem):
+        assert language == "javascript" and code == attempt["code"]
+        assert problem["id"] == attempt["problem_id"]
+        return {"results": [], "error": None}
+
+    monkeypatch.setattr("tests.conftest.FixtureRunner.run", run)
+    assert (
+        client.post(f"/api/attempts/{attempt['id']}/runs", headers=owner, json={"revision": 0}).status_code
+        == 200
+    )
+
+
 def test_guest_import_is_owned_and_idempotent(client):
     preview = client.get("/api/practice-preview")
     assert preview.status_code == 200

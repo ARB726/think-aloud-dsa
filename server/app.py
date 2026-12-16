@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from server.auth import Auth
 from server.interview_store import FINISH_GRACE_SECONDS, InterviewStore
 from server.interviewer import LIVE_SECONDS, GeminiInterviewer, InterviewProviderUnavailable
-from server.problem import PROBLEM, PROBLEMS
+from server.problem import PROBLEM, PROBLEMS, problem_for_language
 from server.runner import DockerRunner, RunnerUnavailable
 from server.scoring import assess_sample, build_scorecard
 from server.store import Store
@@ -52,7 +52,7 @@ class InterviewTurn(BaseModel):
 
 
 class InterviewFinish(Checkpoint):
-    language: str = Field(default="python3", max_length=32)
+    language: str | None = Field(default=None, max_length=32)
     turns: list[InterviewTurn] = Field(max_length=80)
 
 
@@ -128,9 +128,14 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
             for entry in PROBLEMS.values()
         ]
 
+    def validated_language(language):
+        if language not in DockerRunner.images:
+            raise HTTPException(422, "No isolated runner is available for this language")
+        return language
+
     @app.get("/api/problem")
-    def problem(problem_id: str = PROBLEM["id"], user=Depends(owner)):
-        return lookup_problem(problem_id)
+    def problem(problem_id: str = PROBLEM["id"], language: str = "python3", user=Depends(owner)):
+        return problem_for_language(lookup_problem(problem_id), validated_language(language))
 
     @app.get("/api/practice-preview")
     def practice_preview():
@@ -141,9 +146,17 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         return store.list(user)
 
     @app.post("/api/attempts", status_code=201)
-    def create(draft: GuestDraft | None = None, problem_id: str = PROBLEM["id"], user=Depends(owner)):
+    def create(
+        draft: GuestDraft | None = None,
+        problem_id: str = PROBLEM["id"],
+        language: str = "python3",
+        user=Depends(owner),
+    ):
         if draft is None:
-            return store.create(user, lookup_problem(problem_id))
+            language = validated_language(language)
+            return store.create(
+                user, problem_for_language(lookup_problem(problem_id), language), language=language
+            )
         attempt_id = str(draft.id)
         try:
             return store.create(
@@ -234,15 +247,14 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
             raise HTTPException(404, "Interview not found")
         if session["scorecard"] is not None:
             return json.loads(session["scorecard"])
-        if row["problem_id"] != PROBLEM["id"] and body.language != "python3":
-            raise HTTPException(422, "This exercise supports Python 3 sample runs")
-        if body.language not in DockerRunner.images:
-            raise HTTPException(422, "No isolated runner is available for this language")
+        language = validated_language(row["language"] if body.language is None else body.language)
+        if language != row["language"]:
+            raise HTTPException(422, "Interview language must match the saved draft")
         if session["status"] == "active" and (row["revision"] != body.revision or row["status"] != "draft"):
             raise HTTPException(409, "Save the latest draft before ending the interview")
         turns = [dict(turn.model_dump(), ordinal=i) for i, turn in enumerate(body.turns, 1)]
         durable = store.engine.dialect.name == "postgresql"
-        claim = interviews.claim(user, row, identity, body.language, turns, int(time()), durable=durable)
+        claim = interviews.claim(user, row, identity, language, turns, int(time()), durable=durable)
         if claim is None:
             session = interviews.get(user, attempt_id, identity)
             if session["scorecard"] is not None:
@@ -284,9 +296,17 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Runner busy. Try again shortly.")
         try:
-            result = (
-                runner.run(row["code"]) if problem is PROBLEM else runner.run(row["code"], problem=problem)
-            )
+            language = row["language"]
+            if problem is not PROBLEM:
+                result = (
+                    runner.run(row["code"], problem=problem)
+                    if language == "python3"
+                    else runner.run(row["code"], language, problem=problem)
+                )
+            else:
+                result = (
+                    runner.run(row["code"]) if language == "python3" else runner.run(row["code"], language)
+                )
         except RunnerUnavailable as exc:
             raise HTTPException(503, str(exc)) from None
         finally:

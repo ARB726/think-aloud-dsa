@@ -7,6 +7,7 @@ export type Attempt = {
   id: string;
   revision: number;
   problem_id: string;
+  language: string;
   code: string;
   transcript: string;
   updated_at: string;

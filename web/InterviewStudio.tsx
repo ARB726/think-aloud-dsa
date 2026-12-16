@@ -126,6 +126,7 @@ export default function InterviewStudio() {
         const parameters = new URLSearchParams(location.search);
         const requested = parameters.get("attempt");
         const selected = parameters.get("problem");
+        const language = parameters.get("language") ?? "python3";
         const pending = guestImport.current ?? readGuestImport();
         const row: Attempt = pending
           ? await api("/attempts", {
@@ -135,14 +136,18 @@ export default function InterviewStudio() {
           : requested
             ? await api(`/attempts/${requested}`)
             : selected
-              ? (list.find((attempt) => attempt.problem_id === selected) ??
+              ? (list.find(
+                  (attempt) =>
+                    attempt.problem_id === selected &&
+                    attempt.language === language,
+                ) ??
                 (await api(
-                  `/attempts?problem_id=${encodeURIComponent(selected)}`,
+                  `/attempts?${new URLSearchParams({ problem_id: selected, language })}`,
                   { method: "POST" },
                 )))
               : list[0] || (await api("/attempts", { method: "POST" }));
         const problem: Problem = await api(
-          `/problem?problem_id=${encodeURIComponent(row.problem_id)}`,
+          `/problem?${new URLSearchParams({ problem_id: row.problem_id, language: row.language })}`,
         );
         if (!active) return;
         setCatalog(problems);
@@ -361,14 +366,20 @@ export default function InterviewStudio() {
       showError(e);
     }
   }
-  async function openProblem(id: string) {
-    if (id === problem?.id || busy || recording || transcribing || liveVoice)
+  async function openProblem(id: string, language: string) {
+    if (
+      (id === problem?.id && language === attempt?.language) ||
+      busy ||
+      recording ||
+      transcribing ||
+      liveVoice
+    )
       return;
     setBusy(true);
     setError("");
     try {
       await persist();
-      location.assign(`?problem=${encodeURIComponent(id)}`);
+      location.assign(`?${new URLSearchParams({ problem: id, language })}`);
     } catch (error) {
       showError(error);
       setBusy(false);

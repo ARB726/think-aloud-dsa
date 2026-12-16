@@ -39,6 +39,16 @@ def test_real_python_catalog_execution():
     assert all(result["passed"] for result in result["results"])
 
 
+def test_real_javascript_catalog_execution():
+    result = DockerRunner().run(
+        "function solve(parcels) { return [...new Set(parcels)].filter(id => parcels.filter(item => item === id).length > 1).length; }",
+        "javascript",
+        problem=PROBLEMS["repeat-parcels"],
+    )
+    assert result["error"] is None
+    assert len(result["results"]) == 2 and all(item["passed"] for item in result["results"])
+
+
 @pytest.mark.parametrize(
     "code",
     [

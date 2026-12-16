@@ -12,6 +12,9 @@ def bootstrap(url):
     engine = create_engine(url)
     with engine.begin() as tx:
         metadata.create_all(tx)
+        tx.exec_driver_sql(
+            "ALTER TABLE attempts ADD COLUMN IF NOT EXISTS language TEXT NOT NULL DEFAULT 'python3'"
+        )
         tx.exec_driver_sql(Path("db/ownership.sql").read_text())
     engine.dispose()
 
