@@ -125,6 +125,18 @@ test("narrow layout has keyboard-accessible tabs and no horizontal overflow", as
   await page.getByLabel("Python code").focus();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Run samples" })).toBeFocused();
+  const tabs = page.getByRole("navigation", { name: "Workspace panels" });
+  await page.evaluate(() => window.scrollTo(0, 600));
+  await expect(tabs).toBeInViewport();
+
+  await page.getByRole("button", { name: "Focus editor", exact: true }).click();
+  const editor = page.getByLabel("Python code");
+  const beforeResize = await editor.boundingBox();
+  await page.setViewportSize({ width: 390, height: 430 });
+  await expect
+    .poll(async () => (await editor.boundingBox())?.height)
+    .toBeLessThan(beforeResize!.height);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Explanation", exact: true }).click();
   await expect(page.getByLabel("Editable transcript")).toBeVisible();
   expect(
