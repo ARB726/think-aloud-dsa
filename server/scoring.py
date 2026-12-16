@@ -1,12 +1,15 @@
 from server.problem import PROBLEM
 
 
-def assess_sample(runner, snapshot):
+def assess_sample(runner, snapshot, problem=PROBLEM):
     code, language = snapshot["code"], snapshot["language"]
-    result = runner.run(code) if language == "python3" else runner.run(code, language)
-    if result["error"] is not None or len(result["results"]) != len(PROBLEM["samples"]):
+    if problem is not PROBLEM:
+        result = runner.run(code, language, problem=problem)
+    else:
+        result = runner.run(code) if language == "python3" else runner.run(code, language)
+    if result["error"] is not None or len(result["results"]) != len(problem["samples"]):
         return None
-    return {"passed": sum(item["passed"] for item in result["results"]), "total": len(PROBLEM["samples"])}
+    return {"passed": sum(item["passed"] for item in result["results"]), "total": len(problem["samples"])}
 
 
 def build_scorecard(snapshot, sample, rubric):

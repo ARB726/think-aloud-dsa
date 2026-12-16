@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from server.auth import Auth
 from server.interview_store import FINISH_GRACE_SECONDS, InterviewStore
 from server.interviewer import LIVE_SECONDS, GeminiInterviewer, InterviewProviderUnavailable
-from server.problem import PROBLEM
+from server.problem import PROBLEM, PROBLEMS
 from server.runner import DockerRunner, RunnerUnavailable
 from server.scoring import assess_sample, build_scorecard
 from server.store import Store
@@ -111,9 +111,26 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
     def login(body: Credentials):
         return auth.login(body.email, body.password, body.refresh_token)
 
+    def lookup_problem(problem_id):
+        entry = PROBLEMS.get(problem_id)
+        if entry is None:
+            raise HTTPException(404, "Exercise not found")
+        return entry
+
+    @app.get("/api/problems")
+    def problems(user=Depends(owner)):
+        return [
+            {
+                "id": entry["id"],
+                "title": entry["title"],
+                "topic": "Sliding Window" if entry is PROBLEM else entry["topic"],
+            }
+            for entry in PROBLEMS.values()
+        ]
+
     @app.get("/api/problem")
-    def problem(user=Depends(owner)):
-        return PROBLEM
+    def problem(problem_id: str = PROBLEM["id"], user=Depends(owner)):
+        return lookup_problem(problem_id)
 
     @app.get("/api/practice-preview")
     def practice_preview():
@@ -124,9 +141,9 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         return store.list(user)
 
     @app.post("/api/attempts", status_code=201)
-    def create(draft: GuestDraft | None = None, user=Depends(owner)):
+    def create(draft: GuestDraft | None = None, problem_id: str = PROBLEM["id"], user=Depends(owner)):
         if draft is None:
-            return store.create(user, PROBLEM)
+            return store.create(user, lookup_problem(problem_id))
         attempt_id = str(draft.id)
         try:
             return store.create(
@@ -164,7 +181,7 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         if identity is None:
             raise HTTPException(409, "End your active live interview before starting another")
         try:
-            offer = interviewer.start(PROBLEM, row, now, expires_at)
+            offer = interviewer.start(lookup_problem(row["problem_id"]), row, now, expires_at)
         except InterviewProviderUnavailable:
             interviews.cancel(user, attempt_id, identity)
             raise HTTPException(503, "Live voice could not connect. You can continue by typing.") from None
@@ -217,6 +234,8 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
             raise HTTPException(404, "Interview not found")
         if session["scorecard"] is not None:
             return json.loads(session["scorecard"])
+        if row["problem_id"] != PROBLEM["id"] and body.language != "python3":
+            raise HTTPException(422, "This exercise supports Python 3 sample runs")
         if body.language not in DockerRunner.images:
             raise HTTPException(422, "No isolated runner is available for this language")
         if session["status"] == "active" and (row["revision"] != body.revision or row["status"] != "draft"):
@@ -243,15 +262,16 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         return {"status": "finishing"}
 
     def produce_scorecard(identity, claim_id, snapshot):
+        problem = lookup_problem(snapshot.get("problem_id", PROBLEM["id"]))
         sample = None
         if slots.acquire(blocking=False):
             try:
-                sample = assess_sample(runner, snapshot)
+                sample = assess_sample(runner, snapshot, problem)
             except RunnerUnavailable:
                 pass
             finally:
                 slots.release()
-        rubric = interviewer.assess(PROBLEM, snapshot) if interviewer.ready else None
+        rubric = interviewer.assess(problem, snapshot) if interviewer.ready else None
         scorecard = build_scorecard(snapshot, sample, rubric)
         interviews.complete(identity, claim_id, scorecard)
 
@@ -260,10 +280,13 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         row = owned(attempt_id, user)
         if row["revision"] != checkpoint.revision:
             raise HTTPException(409, "Save the latest draft before running")
+        problem = lookup_problem(row["problem_id"])
         if not slots.acquire(blocking=False):
             raise HTTPException(429, "Runner busy. Try again shortly.")
         try:
-            result = runner.run(row["code"])
+            result = (
+                runner.run(row["code"]) if problem is PROBLEM else runner.run(row["code"], problem=problem)
+            )
         except RunnerUnavailable as exc:
             raise HTTPException(503, str(exc)) from None
         finally:

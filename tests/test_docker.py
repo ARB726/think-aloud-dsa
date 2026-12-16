@@ -2,6 +2,7 @@ import os
 
 import pytest
 
+from server.problem import PROBLEMS
 from server.runner import DockerRunner, RunnerUnavailable
 
 pytestmark = [
@@ -25,6 +26,17 @@ def test_real_python_sample_execution():
 """)
     assert result["error"] is None
     assert len(result["results"]) == 3 and all(r["passed"] for r in result["results"])
+
+
+def test_real_python_catalog_execution():
+    problem = PROBLEMS["repeat-parcels"]
+    result = DockerRunner().run(
+        "def solve(parcels): return sum(parcels.count(value) > 1 for value in set(parcels))",
+        problem=problem,
+    )
+    assert result["error"] is None
+    assert len(result["results"]) == len(problem["samples"])
+    assert all(result["passed"] for result in result["results"])
 
 
 @pytest.mark.parametrize(

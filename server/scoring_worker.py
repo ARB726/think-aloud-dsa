@@ -8,7 +8,7 @@ from time import sleep, time
 from sqlalchemy.exc import OperationalError
 
 from server.interviewer import GeminiInterviewer, InterviewProviderUnavailable
-from server.problem import PROBLEM
+from server.problem import PROBLEM, PROBLEMS
 from server.runner import DockerRunner, RunnerUnavailable
 from server.scoring import assess_sample, build_scorecard
 from server.scoring_queue import ScoringQueue
@@ -24,6 +24,7 @@ def process_one(queue, runner, interviewer, clock=time):
         return False
     log.info("scoring claimed interview=%s attempt=%d", job["interview_id"], job["attempts"])
     snapshot = job["snapshot"]
+    problem = PROBLEMS[snapshot.get("problem_id", PROBLEM["id"])]
     results = {}
     pending = False
     exhausted = False
@@ -36,9 +37,9 @@ def process_one(queue, runner, interviewer, clock=time):
         if job["attempts"] <= MAX_ATTEMPTS:
             try:
                 if column == "sample_result":
-                    value = assess_sample(runner, snapshot)
+                    value = assess_sample(runner, snapshot, problem)
                 elif any(turn["speaker"] == "learner" for turn in snapshot["turns"]):
-                    value = interviewer.assess(PROBLEM, snapshot) if interviewer.ready else None
+                    value = interviewer.assess(problem, snapshot) if interviewer.ready else None
                     retryable = value is None
             except (RunnerUnavailable, InterviewProviderUnavailable):
                 retryable = True

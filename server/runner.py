@@ -34,7 +34,9 @@ class DockerRunner:
         "javascript": "think-aloud-runner-javascript:1",
     }
 
-    def run(self, code, language="python3"):
+    def run(self, code, language="python3", *, problem=PROBLEM):
+        if problem is not PROBLEM and language != "python3":
+            raise RunnerUnavailable("This exercise supports Python 3 sample runs")
         image = self.images.get(language)
         if image is None:
             raise RunnerUnavailable("No isolated runner is available for this language")
@@ -83,7 +85,7 @@ class DockerRunner:
 
             def feed_input():
                 try:
-                    process.stdin.write(json.dumps({"code": code, "samples": PROBLEM["samples"]}).encode())
+                    process.stdin.write(json.dumps({"code": code, "samples": problem["samples"]}).encode())
                     process.stdin.close()
                 except OSError:
                     pass

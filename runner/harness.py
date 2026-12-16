@@ -28,7 +28,10 @@ try:
         scope = {}
         exec(compile(request["code"], "<student>", "exec"), scope)
         for sample in request["samples"]:
-            value = scope["quiet_window"](sample["readings"], sample["budget"])
+            if "args" in sample:
+                value = scope["solve"](*sample["args"])
+            else:
+                value = scope["quiet_window"](sample["readings"], sample["budget"])
             # Do not serialize arbitrary student objects or unbounded reprs.
             valid = type(value) is int and abs(value) < 10**12
             results.append(

@@ -1,3 +1,4 @@
+from server.exercises import EXERCISES
 from server.languages import LANGUAGES
 
 PROBLEM = {
@@ -17,3 +18,22 @@ PROBLEM = {
         {"readings": [], "budget": 8, "expected": 0},
     ],
 }
+
+
+PROBLEMS = {PROBLEM["id"]: PROBLEM}
+for topic, title, arguments, description, cases in EXERCISES:
+    identity = title.lower().replace(" ", "-")
+    PROBLEMS[identity] = {
+        "id": identity,
+        "version": "1",
+        "rubric_version": "1",
+        "topic_ids": [topic.lower().replace(" ", "-")],
+        "title": title,
+        "difficulty": "Practice",
+        "topic": topic,
+        "description": description,
+        "constraints": [],
+        "starter": f"def solve({arguments}) -> int:\n    return 0\n",
+        "signature": f"solve({arguments}) -> int",
+        "samples": [{"args": args, "expected": expected} for args, expected in cases],
+    }
