@@ -129,7 +129,7 @@ export function LiveInterview({
     | "retry"
     | "done"
   >("recovering");
-  const [recoveryCheck, setRecoveryCheck] = useState(0);
+  const scoreId = useRef<string | null>(null);
   const [retryId, setRetryId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [muted, setMuted] = useState(false);
@@ -177,13 +177,13 @@ export function LiveInterview({
 
   async function retryMissing() {
     if (!retryId || phase !== "done") return;
+    scoreId.current = retryId;
     setPhase("scoring");
     setMessage("Retrying the missing assessment…");
     try {
       await api(`${base}/${retryId}/retry`, { method: "POST" });
       if (!mounted.current) return;
       setPhase("recovering");
-      setRecoveryCheck((check) => check + 1);
     } catch {
       if (!mounted.current) return;
       setPhase("recovery-error");
@@ -192,42 +192,48 @@ export function LiveInterview({
   }
 
   useEffect(() => {
-    let cancelled = false;
+    if (phase !== "recovering") return;
+    const controller = new AbortController();
+    const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
-    let checks = 0;
 
-    async function recover() {
+    async function checkScore() {
       try {
-        const result: ScoreStatus | null = await latest.current.api(base);
-        if (cancelled) return;
-        if (result?.status === "complete" || result?.status === "retryable") {
-          showResult(result);
-        } else if (result?.status === "finishing" && checks++ < 45) {
+        const path = scoreId.current ? `${base}/${scoreId.current}` : base;
+        const result: ScoreStatus | null = await latest.current.api(path, {
+          signal,
+        });
+        if (signal.aborted) return;
+        if (result?.status === "finishing") {
+          if (result.id) scoreId.current = result.id;
           if (result.scorecard) setScore(result.scorecard);
-          setMessage("Your interview scorecard is still processing?");
-          timer = setTimeout(() => void recover(), 2000);
-        } else if (result?.status === "finishing") {
-          setPhase("recovery-error");
-          setMessage(
-            "Your scorecard is still processing. Check again in a moment.",
-          );
-        } else {
+          setMessage("Scoring in progress. This page updates automatically.");
+          timer = setTimeout(() => void checkScore(), 3000);
+        } else if (
+          result?.status === "complete" ||
+          result?.status === "retryable"
+        ) {
+          showResult(result);
+        } else if (!result && !scoreId.current) {
           setPhase("idle");
           setMessage("");
+        } else {
+          setPhase("recovery-error");
+          setMessage("No scorecard is available for this interview.");
         }
       } catch {
-        if (cancelled) return;
+        if (signal.aborted) return;
         setPhase("recovery-error");
-        setMessage("Could not check for the last interview scorecard.");
+        setMessage("Could not check the scorecard. Please check again.");
       }
     }
 
-    void recover();
+    void checkScore();
     return () => {
-      cancelled = true;
+      controller.abort();
       clearTimeout(timer);
     };
-  }, [base, recoveryCheck]);
+  }, [base, phase]);
 
   function append(speaker: Turn["speaker"], text?: string) {
     if (!text) return;
@@ -284,6 +290,7 @@ export function LiveInterview({
     setMessage("Connecting to the live interviewer…");
     setPhase("connecting");
     onVoiceUse(true);
+    scoreId.current = null;
     setScore(null);
     setRetryId(null);
     pendingScore.current = null;
@@ -498,13 +505,14 @@ export function LiveInterview({
           method: "POST",
           body: pendingScore.current,
         });
-      const outcome: ScoreStatus =
-        "status" in result
-          ? await waitForScore(current.id)
-          : { status: "complete", scorecard: result };
       if (!mounted.current) return;
       offer.current = null;
-      showResult(outcome);
+      if ("status" in result) {
+        scoreId.current = current.id;
+        setPhase("recovering");
+      } else {
+        showResult({ status: "complete", scorecard: result });
+      }
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -521,19 +529,6 @@ export function LiveInterview({
           : "The scorecard is temporarily unavailable.",
       );
     }
-  }
-
-  async function waitForScore(identity: string) {
-    for (let count = 0; count < 45 && mounted.current; count++) {
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-      if (!mounted.current) break;
-      const result: ScoreStatus = await api(`${base}/${identity}`);
-      if (result.status === "complete" || result.status === "retryable")
-        return result;
-    }
-    throw new Error(
-      "The scorecard is still processing. You can retry to check again.",
-    );
   }
 
   function discard() {
@@ -607,7 +602,6 @@ export function LiveInterview({
             type="button"
             onClick={() => {
               setPhase("recovering");
-              setRecoveryCheck((check) => check + 1);
             }}
           >
             Check for scorecard

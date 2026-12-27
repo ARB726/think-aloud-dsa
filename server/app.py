@@ -189,7 +189,7 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
 
     def score_status(session):
         result = {"status": session["status"], "scorecard": json.loads(session["scorecard"] or "null")}
-        if session["status"] == "retryable":
+        if session["status"] in {"finishing", "retryable"}:
             result["id"] = session["id"]
         return result
 
