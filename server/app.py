@@ -187,20 +187,37 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
             raise HTTPException(503, "Live voice could not connect. You can continue by typing.") from None
         return {**offer, "id": identity, "expires_at": expires_at}
 
+    def score_status(session):
+        result = {"status": session["status"], "scorecard": json.loads(session["scorecard"] or "null")}
+        if session["status"] == "retryable":
+            result["id"] = session["id"]
+        return result
+
     @app.get("/api/attempts/{attempt_id}/interviews")
     def latest_score(attempt_id: str, user=Depends(owner)):
         owned(attempt_id, user)
         session = interviews.latest_score(user, attempt_id)
         if session is None:
             return None
-        return {"status": session["status"], "scorecard": json.loads(session["scorecard"] or "null")}
+        return score_status(session)
 
     @app.get("/api/attempts/{attempt_id}/interviews/{identity}")
     def read_interview(attempt_id: str, identity: str, user=Depends(owner)):
         session = interviews.get(user, attempt_id, identity)
         if session is None:
             raise HTTPException(404, "Interview not found")
-        return {"status": session["status"], "scorecard": json.loads(session["scorecard"] or "null")}
+        return score_status(session)
+
+    @app.post("/api/attempts/{attempt_id}/interviews/{identity}/retry", status_code=202)
+    def retry_scoring(attempt_id: str, identity: str, user=Depends(owner)):
+        if interviews.retry_score(user, attempt_id, identity, int(time())):
+            return {"status": "finishing"}
+        session = interviews.get(user, attempt_id, identity)
+        if session is None:
+            raise HTTPException(404, "Interview not found")
+        if session["status"] == "finishing" and session["scorecard"] is not None:
+            return {"status": "finishing"}
+        raise HTTPException(409, "This interview cannot be retried")
 
     @app.delete("/api/attempts/{attempt_id}/interviews/{identity}", status_code=204)
     def cancel_interview(attempt_id: str, identity: str, user=Depends(owner)):
@@ -232,8 +249,11 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         session = interviews.get(user, attempt_id, identity)
         if session is None:
             raise HTTPException(404, "Interview not found")
-        if session["scorecard"] is not None:
+        if session["status"] == "complete":
             return json.loads(session["scorecard"])
+        if session["status"] == "retryable":
+            response.status_code = 202
+            return {"status": session["status"]}
         if row["problem_id"] != PROBLEM["id"] and body.language != "python3":
             raise HTTPException(422, "This exercise supports Python 3 sample runs")
         if body.language not in DockerRunner.images:
@@ -245,11 +265,11 @@ def create_app(store=None, auth=None, runner=None, interviewer=None):
         claim = interviews.claim(user, row, identity, body.language, turns, int(time()), durable=durable)
         if claim is None:
             session = interviews.get(user, attempt_id, identity)
-            if session["scorecard"] is not None:
+            if session["status"] == "complete":
                 return json.loads(session["scorecard"])
-            if session["status"] == "finishing":
+            if session["status"] in {"finishing", "retryable"}:
                 response.status_code = 202
-                return {"status": "finishing"}
+                return {"status": session["status"]}
             if session["status"] in {"expired", "cancelled"} or (
                 session["status"] == "active" and session["expires_at"] + FINISH_GRACE_SECONDS <= int(time())
             ):

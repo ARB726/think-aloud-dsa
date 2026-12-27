@@ -14,7 +14,7 @@ from server.scoring import assess_sample, build_scorecard
 from server.scoring_queue import ScoringQueue
 from server.store import Store
 
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = 4
 log = logging.getLogger(__name__)
 
 
@@ -38,15 +38,18 @@ def process_one(queue, runner, interviewer, clock=time):
             try:
                 if column == "sample_result":
                     value = assess_sample(runner, snapshot, problem)
-                elif any(turn["speaker"] == "learner" for turn in snapshot["turns"]):
-                    value = interviewer.assess(problem, snapshot) if interviewer.ready else None
+                elif interviewer.ready and any(turn["speaker"] == "learner" for turn in snapshot["turns"]):
+                    value = interviewer.assess(problem, snapshot)
                     retryable = value is None
             except (RunnerUnavailable, InterviewProviderUnavailable):
                 retryable = True
         if retryable and job["attempts"] < MAX_ATTEMPTS:
             pending = True
             continue
-        exhausted |= retryable or job["attempts"] > MAX_ATTEMPTS
+        if retryable or job["attempts"] > MAX_ATTEMPTS:
+            exhausted = True
+            results[column] = None
+            continue
         if not queue.checkpoint(job, int(clock()), column, value):
             return True
         results[column] = value
@@ -55,7 +58,7 @@ def process_one(queue, runner, interviewer, clock=time):
         event = "retry"
     else:
         card = build_scorecard(snapshot, results["sample_result"], results["rubric_result"])
-        changed = queue.publish(job, int(clock()), card)
+        changed = queue.publish(job, int(clock()), card, exhausted=exhausted)
         event = "exhausted-published" if exhausted else "published"
     if changed:
         log.info("scoring %s interview=%s attempt=%d", event, job["interview_id"], job["attempts"])

@@ -58,11 +58,11 @@ class InterviewStore:
         with self.engine.connect() as tx:
             return (
                 tx.execute(
-                    select(interviews.c.status, interviews.c.scorecard)
+                    select(interviews.c.id, interviews.c.status, interviews.c.scorecard)
                     .where(
                         interviews.c.owner_id == owner,
                         interviews.c.attempt_id == attempt_id,
-                        interviews.c.status.in_(("finishing", "complete")),
+                        interviews.c.status.in_(("finishing", "complete", "retryable")),
                     )
                     .order_by(interviews.c.started_at.desc(), interviews.c.id.desc())
                     .limit(1)
@@ -145,6 +145,24 @@ class InterviewStore:
                 return None
             frozen = tx.execute(select(interviews.c.snapshot).where(interviews.c.id == identity)).scalar_one()
         return claim_id, json.loads(frozen)
+
+    def retry_score(self, owner, attempt_id, identity, now):
+        with self.engine.begin() as tx:
+            retry = update(interviews).where(
+                interviews.c.id == identity,
+                interviews.c.owner_id == owner,
+                interviews.c.attempt_id == attempt_id,
+                interviews.c.status == "retryable",
+                select(scoring_jobs.c.interview_id).where(scoring_jobs.c.interview_id == identity).exists(),
+            )
+            if tx.execute(retry.values(status="finishing")).rowcount != 1:
+                return False
+            tx.execute(
+                update(scoring_jobs)
+                .where(scoring_jobs.c.interview_id == identity)
+                .values(attempts=0, available_at=now, claim_id=None)
+            )
+            return True
 
     def complete(self, identity, claim_id, scorecard):
         with self.engine.begin() as tx:

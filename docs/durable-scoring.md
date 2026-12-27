@@ -16,7 +16,8 @@ When Gemini rubric assessment is enabled, configure the worker with `GEMINI_API_
 
 - A claimed job has a 180-second lease. If its worker stops, another worker can reclaim it after expiry without another finish request.
 - The sample assessment and rubric assessment are checkpointed separately. A saved successful assessment is reused after retry or restart.
-- Transient failures retry with two-second and four-second delays, up to three attempts. If one assessment remains unavailable, the final scorecard retains the successful result and marks the unavailable part.
+- Temporary failures get three retries after 2, 4 and 8 seconds. If they persist, the interview becomes `retryable`. Its partial scorecard remains visible and the worker stops claiming that job.
+- The owner can POST to `/api/attempts/{attempt_id}/interviews/{identity}/retry` to resume the same snapshot. The worker reuses saved assessments and runs only missing work. Permanent sample errors and absent learner speech do not trigger automatic retries. SQLite demo scoring stays in process.
 - A worker whose claim expired cannot checkpoint or publish. The scorecard uses the frozen interview snapshot even if the learner later edits the draft.
 - A crash after an external assessment returns but before its checkpoint commits can cause that assessment to run again.
 

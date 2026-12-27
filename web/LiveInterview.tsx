@@ -22,6 +22,12 @@ type Scorecard = {
     | null;
   total: number | null;
 };
+type ScoreStatus = {
+  status: "finishing" | "complete" | "retryable";
+  scorecard: Scorecard | null;
+  id?: string;
+};
+
 type LiveMessage = {
   setupComplete?: object;
   goAway?: object;
@@ -124,6 +130,7 @@ export function LiveInterview({
     | "done"
   >("recovering");
   const [recoveryCheck, setRecoveryCheck] = useState(0);
+  const [retryId, setRetryId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [muted, setMuted] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -154,6 +161,36 @@ export function LiveInterview({
     };
   }, []);
 
+  function showResult(result: ScoreStatus) {
+    setScore(result.scorecard);
+    setPhase("done");
+    if (result.status === "retryable" && result.id) {
+      setRetryId(result.id);
+      setMessage(
+        "Scoring stopped after three retries. Saved results are shown below.",
+      );
+    } else {
+      setRetryId(null);
+      setMessage("Interview scorecard ready");
+    }
+  }
+
+  async function retryMissing() {
+    if (!retryId || phase !== "done") return;
+    setPhase("scoring");
+    setMessage("Retrying the missing assessment…");
+    try {
+      await api(`${base}/${retryId}/retry`, { method: "POST" });
+      if (!mounted.current) return;
+      setPhase("recovering");
+      setRecoveryCheck((check) => check + 1);
+    } catch {
+      if (!mounted.current) return;
+      setPhase("recovery-error");
+      setMessage("Could not confirm the retry. Check the scorecard again.");
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -161,16 +198,12 @@ export function LiveInterview({
 
     async function recover() {
       try {
-        const result: {
-          status: "finishing" | "complete";
-          scorecard: Scorecard | null;
-        } | null = await latest.current.api(base);
+        const result: ScoreStatus | null = await latest.current.api(base);
         if (cancelled) return;
-        if (result?.scorecard) {
-          setScore(result.scorecard);
-          setPhase("done");
-          setMessage("Interview scorecard ready");
+        if (result?.status === "complete" || result?.status === "retryable") {
+          showResult(result);
         } else if (result?.status === "finishing" && checks++ < 45) {
+          if (result.scorecard) setScore(result.scorecard);
           setMessage("Your interview scorecard is still processing?");
           timer = setTimeout(() => void recover(), 2000);
         } else if (result?.status === "finishing") {
@@ -252,6 +285,7 @@ export function LiveInterview({
     setPhase("connecting");
     onVoiceUse(true);
     setScore(null);
+    setRetryId(null);
     pendingScore.current = null;
     captured.current = [];
     setTurns([]);
@@ -459,19 +493,18 @@ export function LiveInterview({
           turns: captured.current,
         });
       }
-      const result: Scorecard | { status: "finishing" } = await api(
-        `${base}/${current.id}/finish`,
-        {
+      const result: Scorecard | { status: "finishing" | "retryable" } =
+        await api(`${base}/${current.id}/finish`, {
           method: "POST",
           body: pendingScore.current,
-        },
-      );
-      const card = "status" in result ? await waitForScore(current.id) : result;
+        });
+      const outcome: ScoreStatus =
+        "status" in result
+          ? await waitForScore(current.id)
+          : { status: "complete", scorecard: result };
       if (!mounted.current) return;
       offer.current = null;
-      setScore(card);
-      setPhase("done");
-      setMessage("Interview scorecard ready");
+      showResult(outcome);
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -494,10 +527,9 @@ export function LiveInterview({
     for (let count = 0; count < 45 && mounted.current; count++) {
       await new Promise((resolve) => setTimeout(resolve, 2000));
       if (!mounted.current) break;
-      const result: { scorecard: Scorecard | null } = await api(
-        `${base}/${identity}`,
-      );
-      if (result.scorecard) return result.scorecard;
+      const result: ScoreStatus = await api(`${base}/${identity}`);
+      if (result.status === "complete" || result.status === "retryable")
+        return result;
     }
     throw new Error(
       "The scorecard is still processing. You can retry to check again.",
@@ -565,6 +597,11 @@ export function LiveInterview({
         </div>
       )}
       <div className="interview-actions">
+        {phase === "done" && retryId && (
+          <button type="button" onClick={() => void retryMissing()}>
+            Retry missing assessment
+          </button>
+        )}
         {phase === "recovery-error" && (
           <button
             type="button"

@@ -1,6 +1,7 @@
 import json
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -136,6 +137,43 @@ def test_postgres_finish_route_recovers_without_client_retry(postgres):
         assert client.post(path + "/finish", headers=owner, json=payload).json() == response["scorecard"]
         assert client.get(path, headers=stranger).status_code == 404
     store.engine.dispose()
+
+
+def test_partial_score_retry_is_atomic_and_owner_only(postgres):
+    url, engine = postgres
+    store = Store(url)
+    runner, provider = Runner(), Provider()
+    provider.fail.add("models/gemini-score:generateContent")
+    with TestClient(create_app(store, Auth(demo=True), runner, provider)) as client:
+        owner = login(client)
+        stranger = login(client, "sam@example.test")
+        row = client.post("/api/attempts", headers=owner).json()
+        base = f"/api/attempts/{row['id']}/interviews"
+        path = start(client, owner, base)
+        endpoint = path + "/retry"
+        assert client.post(endpoint, headers=owner).status_code == 409
+        body = {"revision": 0, "turns": [{"speaker": "learner", "text": "private evidence"}]}
+        assert client.post(path + "/finish", headers=owner, json=body).status_code == 202
+        queue = ScoringQueue(engine)
+        with engine.connect() as tx:
+            now = tx.execute(scoring_jobs.select()).mappings().one()["available_at"]
+        for offset in (0, 2, 6, 14):
+            assert process_one(queue, runner, provider, lambda offset=offset: now + offset)
+        partial = client.get(base, headers=owner).json()
+        assert partial["status"] == "retryable" and partial["id"] == path.split("/")[-1]
+        assert partial["scorecard"]["sample"] and partial["scorecard"]["rubric"] is None
+        assert client.post(endpoint, headers=stranger).status_code == 404
+        assert client.get(path, headers=stranger).status_code == 404
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            replies = list(pool.map(lambda _: client.post(endpoint, headers=owner), range(2)))
+        assert [response.status_code for response in replies] == [202, 202]
+        assert client.get(path, headers=owner).json()["scorecard"] == partial["scorecard"]
+        provider.fail.clear()
+        assert process_one(queue, runner, provider, lambda: now + 100)
+        assert not process_one(queue, runner, provider, lambda: now + 100)
+        assert len(runner.calls) == 1
+        assert client.get(path, headers=owner).json()["scorecard"]["total"] == 100
+        assert client.post(endpoint, headers=owner).status_code == 409
 
 
 def test_bootstrap_adopts_legacy_snapshot_once(postgres):

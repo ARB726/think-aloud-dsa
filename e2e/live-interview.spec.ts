@@ -349,3 +349,57 @@ test("a dropped live connection releases the microphone and retains captions", a
   );
   expect(stopped).toBeGreaterThan(0);
 });
+
+test("retry keeps successful samples visible and targets only the failed interview", async ({
+  page,
+}) => {
+  await prepare(page);
+  const base = "**/api/attempts/*/interviews";
+  let retries = 0;
+  const card = {
+    revision: 1,
+    sample: { passed: 2, total: 3 },
+    rubric: null,
+    total: null,
+  };
+  await page.route(base, (route) =>
+    route.fulfill({
+      json:
+        retries === 0
+          ? { id: "partial", status: "retryable", scorecard: card }
+          : { status: "finishing", scorecard: card },
+    }),
+  );
+  await page.route(base + "/partial/retry", (route) => {
+    expect(route.request().method()).toBe("POST");
+    retries++;
+    return route.fulfill({ status: 202, json: { status: "finishing" } });
+  });
+  await page.reload();
+  const samples = page.getByText("Correctness: 2 of 3 samples passed");
+  await expect(samples).toBeVisible();
+  const retry = page.getByRole("button", { name: "Retry missing assessment" });
+  await retry.click();
+  await expect.poll(() => retries).toBe(1);
+  await expect(retry).toHaveCount(0);
+  await expect(samples).toBeVisible();
+});
+
+test("completed interviews without applicable feedback have no retry", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.route("**/api/attempts/*/interviews", (route) =>
+    route.fulfill({
+      json: {
+        status: "complete",
+        scorecard: { revision: 2, sample: null, rubric: null, total: null },
+      },
+    }),
+  );
+  await page.reload();
+  await expect(page.getByText("Overall score unavailable")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Retry missing assessment" }),
+  ).toHaveCount(0);
+});

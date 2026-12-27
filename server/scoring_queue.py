@@ -19,10 +19,12 @@ class ScoringQueue:
             job = (
                 tx.execute(
                     select(scoring_jobs)
+                    .join(interviews, interviews.c.id == scoring_jobs.c.interview_id)
+                    .where(interviews.c.status == "finishing")
                     .where(scoring_jobs.c.available_at <= now)
                     .order_by(scoring_jobs.c.available_at, scoring_jobs.c.interview_id)
                     .limit(1)
-                    .with_for_update(skip_locked=True)
+                    .with_for_update(of=scoring_jobs, skip_locked=True)
                 )
                 .mappings()
                 .first()
@@ -58,13 +60,19 @@ class ScoringQueue:
             query = scoring_jobs.update().where(self._owned(job, now))
             return tx.execute(query.values(available_at=now + delay, claim_id=None)).rowcount == 1
 
-    def publish(self, job, now, scorecard):
+    def publish(self, job, now, scorecard, *, exhausted=False):
         with self.engine.begin() as tx:
-            if tx.execute(scoring_jobs.delete().where(self._owned(job, now))).rowcount != 1:
+            # Retain successful checkpoints, but fence the old worker and park
+            # the job until its owner explicitly reopens this interview.
+            if exhausted:
+                release = scoring_jobs.update().values(claim_id=None)
+            else:
+                release = scoring_jobs.delete()
+            if tx.execute(release.where(self._owned(job, now))).rowcount != 1:
                 return False
             query = interviews.update().where(
                 interviews.c.id == job["interview_id"],
                 interviews.c.status == "finishing",
-                interviews.c.scorecard.is_(None),
             )
-            return tx.execute(query.values(status="complete", scorecard=json.dumps(scorecard))).rowcount == 1
+            status = "retryable" if exhausted else "complete"
+            return tx.execute(query.values(status=status, scorecard=json.dumps(scorecard))).rowcount == 1
