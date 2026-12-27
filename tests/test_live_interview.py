@@ -69,11 +69,38 @@ def test_worker_checkpoints_sample_until_rubric_recovers_or_exhausts(tmp_path, r
     assert process_one(ScoringQueue(store.engine), runner, provider, lambda: 12)
     if not recover:
         assert process_one(queue, runner, provider, lambda: 16)
+        assert not process_one(queue, runner, provider, lambda: 23)
+        assert process_one(queue, runner, provider, lambda: 24)
     card = json.loads(sessions.get("owner", row["id"], identity)["scorecard"])
     assert len(runner.calls) == 1
     assert card["sample"]["passed"] == len(PROBLEM["samples"])
     assert card["total"] == (100 if recover else None)
     assert not process_one(queue, runner, provider, lambda: 500)
+    if not recover:
+        assert sessions.latest_score("owner", row["id"])["status"] == "retryable"
+        assert not sessions.retry_score("other", row["id"], identity, 501)
+        assert sessions.retry_score("owner", row["id"], identity, 501)
+        assert not sessions.retry_score("owner", row["id"], identity, 501)
+        provider.fail.clear()
+        assert process_one(queue, runner, provider, lambda: 501)
+        result = sessions.latest_score("owner", row["id"])
+        assert result["status"] == "complete"
+        assert json.loads(result["scorecard"])["total"] == 100
+        assert len(runner.calls) == 1
+
+
+def test_unconfigured_provider_does_not_offer_futile_retry(tmp_path):
+    store = Store(f"sqlite:///{tmp_path / 'disabled.db'}")
+    sessions = InterviewStore(store.engine)
+    row = store.create("owner", PROBLEM)
+    identity = sessions.start("owner", row["id"], 10, 40)
+    turns = [{"ordinal": 1, "speaker": "learner", "text": "a private answer"}]
+    assert sessions.claim("owner", row, identity, "python3", turns, 10, durable=True)
+    queue = ScoringQueue(store.engine)
+    assert process_one(queue, Runner(), GeminiInterviewer(), lambda: 10)
+    assert sessions.get("owner", row["id"], identity)["status"] == "complete"
+    assert not sessions.retry_score("owner", row["id"], identity, 11)
+    assert queue.claim(500) is None
 
 
 def test_queue_insert_failure_rolls_back_finish(tmp_path):
