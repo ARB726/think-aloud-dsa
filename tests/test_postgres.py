@@ -123,7 +123,11 @@ def test_postgres_finish_route_recovers_without_client_retry(postgres):
         for _ in range(2):
             assert client.post(path + "/finish", headers=owner, json=payload).status_code == 202
         assert not runner.calls
-        assert client.get(path, headers=owner).json() == {"status": "finishing", "scorecard": None}
+        assert client.get(path, headers=owner).json() == {
+            "id": path.split("/")[-1],
+            "status": "finishing",
+            "scorecard": None,
+        }
         with engine.connect() as tx:
             now = tx.execute(job).mappings().one()["available_at"]
         queue = ScoringQueue(store.engine)

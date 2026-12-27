@@ -221,7 +221,9 @@ test("live controls play two spoken questions, capture final captions, and show 
   await page
     .getByRole("button", { name: "End interview and get score" })
     .click();
-  await expect(page.getByText("Overall score 85 out of 100")).toBeVisible();
+  await expect(page.getByText("Overall score 85 out of 100")).toBeVisible({
+    timeout: 8000,
+  });
   await expect(page.getByText("Explain the invariant.")).toBeVisible();
   const resources = await page.evaluate(
     () =>
@@ -234,6 +236,67 @@ test("live controls play two spoken questions, capture final captions, and show 
   expect(resources.stopped).toBeGreaterThan(0);
   expect(resources.closed).toBe(1);
   expect(resources.played).toBe(2);
+});
+
+test("a slow score request stays single-flight and stops on exhaustion", async ({
+  page,
+}) => {
+  await prepare(page);
+  await page.clock.install();
+  const base = "**/api/attempts/*/interviews";
+  let checks = 0;
+  let release!: () => void;
+  const delayed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(base, (route) =>
+    route.fulfill({
+      json: { id: "pinned", status: "finishing", scorecard: null },
+    }),
+  );
+  await page.route(base + "/pinned", async (route) => {
+    checks++;
+    await delayed;
+    await route.fulfill({
+      json: {
+        id: "pinned",
+        status: "retryable",
+        scorecard: { revision: 3, total: null, sample: null, rubric: null },
+      },
+    });
+  });
+  await page.reload();
+  await expect(page.getByText(/Scoring in progress/)).toBeVisible();
+  await page.clock.fastForward(3100);
+  await expect.poll(() => checks).toBe(1);
+  await page.clock.fastForward(9000);
+  expect(checks).toBe(1);
+  release();
+  await expect(
+    page.getByRole("button", { name: "Retry missing assessment" }),
+  ).toBeVisible();
+  await page.clock.fastForward(9000);
+  expect(checks).toBe(1);
+});
+
+test("leaving a pending interview cancels future status checks", async ({
+  page,
+}) => {
+  await prepare(page);
+  let reads = 0;
+  await page.route("**/api/attempts/*/interviews", (route) => {
+    reads++;
+    return route.fulfill({ json: { status: "finishing", scorecard: null } });
+  });
+  await page.reload();
+  await expect(page.getByText(/Scoring in progress/)).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(
+    page.getByRole("button", { name: "Sign in", exact: true }),
+  ).toBeVisible();
+  const afterExit = reads;
+  await page.waitForTimeout(3300);
+  expect(reads).toBe(afterExit);
 });
 
 test("refresh recovers a pending scorecard even with voice disabled", async ({
@@ -259,7 +322,7 @@ test("refresh recovers a pending scorecard even with voice disabled", async ({
   );
   await page.reload();
   await expect(
-    page.getByText("Your interview scorecard is still processing?"),
+    page.getByText("Scoring in progress. This page updates automatically."),
   ).toBeVisible();
   await expect(page.getByText("Overall score 85 out of 100")).toBeVisible();
   await expect(
@@ -369,6 +432,9 @@ test("retry keeps successful samples visible and targets only the failed intervi
           ? { id: "partial", status: "retryable", scorecard: card }
           : { status: "finishing", scorecard: card },
     }),
+  );
+  await page.route(base + "/partial", (route) =>
+    route.fulfill({ json: { status: "finishing", scorecard: card } }),
   );
   await page.route(base + "/partial/retry", (route) => {
     expect(route.request().method()).toBe("POST");
